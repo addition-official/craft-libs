@@ -19,6 +19,8 @@ suite = ["testing", "craft-ui-panels/suite"]
 default = []
 # `shell::app`: the eframe entry point.
 app = ["dep:eframe", "dep:winit", "craft-host/winit-adapter", "dep:log", "craft-platform/diagnostics"]
+# `embed::attach_frame_shadow`: the theme's window shadow around an app-drawn title bar on Wayland.
+frame-shadow = ["dep:winit", "craft-window/shadow"]
 # `craft_ui::testing`.
 testing = ["craft-ui-panels/testing"]
 
