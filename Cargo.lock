@@ -5170,6 +5170,7 @@ dependencies = [
  "craft-host",
  "craft-settings",
  "craft-win32",
+ "eframe",
  "egui",
  "muda",
  "objc2 0.6.5",
@@ -5181,6 +5182,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wayland-client",
+ "winit",
  "winsafe",
  "x11rb",
 ]
@@ -6058,6 +6060,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "egui_glow",
+ "glow",
  "glutin",
  "glutin-winit",
  "image",
@@ -14673,7 +14676,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/storytold/winit.git?rev=60d49bec0ab21a0f085dd0f89587771d42fdeda4#60d49bec0ab21a0f085dd0f89587771d42fdeda4"
+source = "git+https://github.com/addition-official/winit.git?rev=08cb1e5f935073043b0772118a6f35a48c5756e4#08cb1e5f935073043b0772118a6f35a48c5756e4"
 dependencies = [
  "ahash",
  "android-activity",
