@@ -134,7 +134,8 @@ mod frame_shadow {
         }
     }
 
-    /// Paints the theme's shadow under the app's UI, and follows a theme whose shadow needs another band. The corners
+    /// Paints the theme's shadow under the app's UI and its window edge over it, and follows a theme whose shadow needs
+    /// another band. The corners
     /// stay square: the UI is not clipped to a rounded window.
     pub(super) fn paint(ctx: &Context) {
         let Some(attached) = attached(ctx) else { return };
@@ -145,7 +146,11 @@ mod frame_shadow {
             attached.frame.set_band(band);
             ctx.data_mut(|data| data.insert_temp(id(), Attached { band, ..attached.clone() }));
         }
-        attached.frame.paint(ctx, shadow, CornerRadius::ZERO, style.fill);
+        let edge = match style.edge {
+            crate::style::SurfaceEdge::Border(stroke) => Some(stroke),
+            _ => None,
+        };
+        attached.frame.paint(ctx, shadow, CornerRadius::ZERO, style.fill, edge);
     }
 }
 

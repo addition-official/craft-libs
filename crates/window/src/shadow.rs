@@ -13,7 +13,7 @@
 
 use egui::epaint::Shadow;
 use egui::viewport::ResizeDirection;
-use egui::{Color32, Context, CornerRadius, CursorIcon, LayerId, Painter, Pos2, RawInput, Rect, ViewportCommand};
+use egui::{Color32, Context, CornerRadius, CursorIcon, Id, LayerId, Order, Painter, Pos2, RawInput, Rect, Stroke, StrokeKind, ViewportCommand};
 use std::sync::{Arc, Weak};
 use winit::platform::wayland::WindowExtWayland;
 use winit::window::Window;
@@ -55,9 +55,10 @@ impl FrameShadow {
     }
 
     /// Each root pass, before the app's UI: paints `shadow` in the band, then `fill` (the app's background, opaque)
-    /// under the whole UI, so the app looks as it does without a band; and starts a resize when the band is pressed.
-    /// `radius` is the corner radius of the visible window.
-    pub fn paint(&self, ctx: &Context, shadow: Shadow, radius: CornerRadius, fill: Color32) {
+    /// under the whole UI, so the app looks as it does without a band, and `edge` (the window's outline) over it, so
+    /// the window's edge shows on a dark desktop; and starts a resize when the band is pressed. `radius` is the corner
+    /// radius of the visible window.
+    pub fn paint(&self, ctx: &Context, shadow: Shadow, radius: CornerRadius, fill: Color32, edge: Option<Stroke>) {
         let band = self.band(ctx);
         if band <= 0.0 {
             return;
@@ -69,6 +70,11 @@ impl FrameShadow {
         let painter = Painter::new(ctx.clone(), LayerId::background(), surface);
         painter.add(shadow.as_shape(content, radius));
         painter.rect_filled(content, radius, fill.to_opaque());
+        // The outline goes over the UI, whose panels reach the window's edge: in a layer above the app's own.
+        if let Some(edge) = edge {
+            let over = Painter::new(ctx.clone(), LayerId::new(Order::Foreground, Id::unique("craft_window_frame_edge")), surface);
+            over.rect_stroke(content, radius, edge, StrokeKind::Inside);
+        }
 
         let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
         let Some(direction) = band_edge(pos, content, band) else { return };

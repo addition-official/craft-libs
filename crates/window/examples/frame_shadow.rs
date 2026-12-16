@@ -10,11 +10,13 @@
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 mod demo {
     use craft_window::shadow::{self, FrameShadow, band_for};
-    use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Shadow, ViewportCommand};
+    use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Shadow, Stroke, ViewportCommand};
 
     /// A window shadow as the default theme's floating window has it (`craft_theme` `WINDOW_SHADOW`); an app takes
     /// its theme's (`craft_ui` `embed::attach_frame_shadow`).
     const SHADOW: Shadow = Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::from_black_alpha(90) };
+    /// The window's outline: a one-pixel line, as the theme's floating window has it (`line.border`).
+    const EDGE: Stroke = Stroke { width: 1.0, color: Color32::from_gray(70) };
 
     struct Demo {
         shadow: Option<FrameShadow>,
@@ -34,7 +36,7 @@ mod demo {
         fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
             let ctx = ui.ctx().clone();
             if let Some(shadow) = &self.shadow {
-                shadow.paint(&ctx, SHADOW, CornerRadius::ZERO, ui.visuals().panel_fill);
+                shadow.paint(&ctx, SHADOW, CornerRadius::ZERO, ui.visuals().panel_fill, Some(EDGE));
             }
             egui::Panel::top("title_bar").exact_size(36.0).show(ui, |ui| {
                 let bar = ui.max_rect();
