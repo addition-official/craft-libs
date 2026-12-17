@@ -4,6 +4,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-panels: a titled dock header's Close sits at its end edge
+
+- A `DockGroup::titled` header that isn't centered drew its Close button inline after the title and the host's items,
+  before the drag band, so it sat partway across the header. Its Close is now the header part at the end edge that
+  centered titled headers already use, inset as the title is at the start. Continues storytold/craft-libs#4528.
+
 ### craft-gcode
 
 - `Writer::scan_line` writes one scan line of a sweep or raster pass: a rapid start followed by

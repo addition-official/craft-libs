@@ -654,9 +654,11 @@ impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<
         IconButton::new(self.panel_menu_icon.clone()).size(ControlSize::Sm).glyphs(self.panel_menu_glyphs).popup(PopupKind::Menu).label(name)
     }
 
-    fn centered_close(&self) -> Option<&PanelTitle> {
+    /// The shown panel a titled header's Close closes: a header part at the end edge, inset as the title is at the start,
+    /// whether the title is centered or not.
+    fn titled_close(&self) -> Option<&PanelTitle> {
         let panels = self.panels.as_slice();
-        panels.iter().find(|panel| panel.key == self.active && panel.closable).filter(|_| self.centered_title && self.closable)
+        panels.iter().find(|panel| panel.key == self.active && panel.closable).filter(|_| self.titled && self.closable)
     }
 
     fn close_face(panel: &PanelTitle, words: &DockWords) -> IconButton<'static> {
@@ -665,7 +667,7 @@ impl<'a, P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> DockGroup<
     }
 
     fn close_room(&self, cx: &MeasureCx<'_, Self>) -> f32 {
-        self.centered_close().map_or(0.0, |panel| cx.tokens.space.gap.item + cx.face(Self::close_face(panel, &cx.words::<DockWords>())).x)
+        self.titled_close().map_or(0.0, |panel| cx.tokens.space.gap.item + cx.face(Self::close_face(panel, &cx.words::<DockWords>())).x)
     }
 
     fn menu_edge(&self) -> HeaderEdge {
@@ -834,7 +836,7 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
                 .focusable()
                 .tooltip(words.float_panel.clone());
         }
-        if let Some(panel) = self.centered_close() {
+        if let Some(panel) = self.titled_close() {
             let width = (close_room - gap).max(0.0);
             let end = craft_behavior::Flow::new(close_slot, cx.flow.is_rtl()).take_end(width).0;
             let button = Rect::from_center_size(end.center(), Vec2::new(end.width(), width.min(end.height())));
@@ -877,7 +879,7 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
                     access.node(FLOAT, Role::BUTTON).name = Name::Text(words.float_panel.as_str().to_owned());
                 }
                 CLOSE => {
-                    if let Some(panel) = self.centered_close() {
+                    if let Some(panel) = self.titled_close() {
                         access.node(CLOSE, Role::BUTTON).name = Name::Text(words.close_panel.fill(&[("name", panel.title.as_str())]));
                     }
                 }
@@ -941,7 +943,7 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         if cx.part_if_declared(MENU).is_some() {
             ui.face(MENU, self.menu_face(cx.words::<DockWords>().panel_menu.clone()));
         }
-        if let Some(panel) = self.centered_close().filter(|_| cx.part_if_declared(CLOSE).is_some()) {
+        if let Some(panel) = self.titled_close().filter(|_| cx.part_if_declared(CLOSE).is_some()) {
             ui.face(CLOSE, Self::close_face(panel, &cx.words::<DockWords>()));
         }
         ui.draw().surface(cx.rect, SurfaceKind::Frame, Corners::None);
@@ -963,8 +965,11 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         self.size = cx.rect.size();
         self.rect = cx.rect;
         self.id = cx.core.id;
-        if let Some(panel) = self.centered_close().filter(|_| cx.part_activated(CLOSE).is_some()) {
-            self.reported.closed.push(panel.key);
+        if let Some(panel) = self.titled_close().filter(|_| cx.part_activated(CLOSE).is_some()) {
+            match self.panels.document_of(panel.key) {
+                Some(document) => self.reported.closed_documents.push(document),
+                None => self.reported.closed.push(panel.key),
+            }
         }
         // A context request on a tab in the last pass, or a host's request, opens the group or tab menu at its point.
         // The slot moves out, so a later pass of the frame opens nothing again, and a host's request made while the
@@ -1062,7 +1067,7 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
         Some(self.open.reborrow())
     }
 
-    /// The drag band, then the Float and panel menu buttons when they show, then a centered header's Close button, at
+    /// The drag band, then the Float and panel menu buttons when they show, then a titled header's Close button, at
     /// the header's end edge; a menu at the start edge reserves its room there. In a header too narrow for them, the
     /// host's items and the tabs' room (`tabs_keep`), the band narrows to its least (`band_widths`), so the shown tab
     /// stays visible. The host's items count with the width the header last handed forward for them; before it has,
@@ -1094,8 +1099,8 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
     /// room the tabs leave at their ideal widths, held to their share of the line only where the tabs need more; then
     /// the shown panel's caption. The tab row is a memoized view
     /// (`tab_row`): it runs when its tabs, its room or the input on it change, else it replays, and what the user did
-    /// on it comes out of its outbox. A titled group shows the shown panel's title and count in place of the tab row,
-    /// with its close button after them; a centered header leaves the close button to the header's own part.
+    /// on it comes out of its outbox. A titled group shows the shown panel's title and count in place of the tab row, and
+    /// leaves its close button to the header's own part at the end edge.
     fn header(&mut self, ui: &mut Ui, cx: &mut BodyCx<'_>) {
         // A measuring run of the header comes before the real one in some passes: both read the states.
         for (command, state) in &self.command_states {
@@ -1233,16 +1238,8 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
                         Row::new().gap(Gap::Item).fill_width().align(RowAlign::Center).show_at(ui, room, |ui, _| title(ui, panel));
                     }
                 }
+                // A titled header's Close is its end part (`titled_close`).
                 if titled {
-                    let close_name = cx.words::<DockWords>().close_panel.clone();
-                    if let Some(panel) = shown.filter(|panel| !self.centered_title && self.closable && panel.closable) {
-                        let name = Label::from(close_name.fill(&[("name", panel.title.as_str())]));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::contract::clicked(&IconButton::new(IconId::new("close")).size(ControlSize::Sm).label(name).show(ui)) {
-                                sent.push(TabEvent::Closed(panel.key));
-                            }
-                        });
-                    }
                     return None;
                 }
                 let row = TabRow {
