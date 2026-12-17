@@ -26,7 +26,7 @@ use crate::runtime::memory::{Remember as _, sub};
 use crate::sections::FooterBar;
 use crate::style::{ComponentStyle, Corners, FocusLook, GlyphRole, RuleLook, RuleWidth, StyleColor, StyleCx, SurfaceKind, TypeRole};
 use crate::tabs::{PanelTabLook, Tab, TabKind, TabStrip, TornOff};
-use craft_behavior::{CursorIcon, CursorPriority, DockSide, IconId, Metrics, PartKey, PressPhase, Sense, keyed};
+use craft_behavior::{CursorIcon, CursorPriority, DockSide, HitLevel, HitPriority, IconId, Metrics, PartKey, PressPhase, Sense, keyed};
 use craft_theme::{ControlSize, Tokens};
 use egui::{Id, Pos2, Rect, Response, Ui, Vec2};
 use std::borrow::Cow;
@@ -236,6 +236,11 @@ impl<P: Clone + Send + Sync + 'static> Component for GroupGrip<P> {
 
 /// The band at the header's end the group is dragged by.
 const GRIP: PartKey = PartKey::new("grip");
+/// A titled header's own room, under its title and its buttons: it drags the group as the band does, as a window's title
+/// bar drags the window, since a titled header has no tab row whose empty room would. The band is its keyboard path.
+const TITLE_ROOM: PartKey = PartKey::new("title_room");
+/// What [`TITLE_ROOM`] names as its keyboard path.
+const TITLE_ROOM_KEYS: &str = "the group's drag band (Move tab group)";
 
 /// The width of the band a group is dragged by: an icon's room with the panel padding on each side. The strip keeps it
 /// free at its end, so long tab names shrink before the band narrows, as in the old dock headers.
@@ -649,8 +654,15 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
     /// button sits at the strip's top, level with the tab labels' caps, as the "…" of the old tab strips did; beside
     /// [`PanelTabLook::Pill`], [`PanelTabLook::PillCaption`], [`PanelTabLook::Block`] and [`PanelTabLook::Underline`]
     /// tabs, in the strip's middle.
-    fn parts(&mut self, _: Rect, cx: &mut PartsCx<'_, Self>) {
+    fn parts(&mut self, rect: Rect, cx: &mut PartsCx<'_, Self>) {
         let Some(slot) = cx.header_slot(HeaderEdge::End) else { return };
+        if self.titled {
+            // Across the whole header, below every other shape: the title, the host's buttons and the end parts keep
+            // their presses, and a press anywhere else in the header lands here.
+            let room = Rect::from_min_max(Pos2::new(rect.left(), slot.top()), Pos2::new(rect.right(), slot.bottom()));
+            let sense = if self.movable { Sense::CLICK | Sense::DRAG } else { Sense::CLICK };
+            let _ = cx.part(TITLE_ROOM, room).priority(HitPriority::new(HitLevel::Background, 0)).sense(sense).pointer_only(TITLE_ROOM_KEYS);
+        }
         let words = cx.words::<DockWords>();
         let flow = craft_behavior::Flow::new(slot, cx.flow.is_rtl());
         // The band takes what the slot leaves past the panel menu button, which a narrowed header takes from the band.
@@ -772,10 +784,12 @@ impl<P: Clone + PartialEq + Debug + Hash + Send + Sync + 'static> Component for 
         if self.take_focus && self.titled && cx.part_if_declared(GRIP).is_some() {
             focus::request(&cx.core.ctx, FocusTarget::Part(cx.core.id, GRIP.into()));
         }
-        if let Some(grip) = cx.part_if_declared(GRIP).map(|grip| grip.press) {
-            self.reported.toggle_minimized |= grip.double_pressed();
-            if self.movable && matches!(grip.phase, PressPhase::DragStart { .. }) {
-                self.start_drag(cx);
+        for part in [GRIP, TITLE_ROOM] {
+            if let Some(press) = cx.part_if_declared(part).map(|part| part.press) {
+                self.reported.toggle_minimized |= press.double_pressed();
+                if self.movable && matches!(press.phase, PressPhase::DragStart { .. }) {
+                    self.start_drag(cx);
+                }
             }
         }
         let Some(dock) = self.dock else { return };
