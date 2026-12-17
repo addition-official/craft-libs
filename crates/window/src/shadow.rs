@@ -1,19 +1,23 @@
-//! A shadow around a root window whose frame the app draws ([`crate::policy::Frame::Integrated`]), on Wayland.
+//! A shadow and rounded corners around a root window whose frame the app draws ([`crate::policy::Frame::Integrated`]),
+//! on Wayland.
 //!
-//! A compositor draws no shadow around a window without decorations, so the window looks flat and its edge is hard
-//! to see. [`FrameShadow`] asks winit for a band around the surface that the compositor treats as shadow, not window
-//! (`xdg_surface` window geometry): snapping, tiling and maximizing still go by the visible edge. Each frame, the
-//! app's UI is laid out inside the band ([`FrameShadow::input`]), the shadow is painted in it and a press there
-//! starts a resize from that edge or corner ([`FrameShadow::paint`]). winit drops the band while the window is
-//! maximized, fullscreen or tiled, and the UI then fills the window again.
+//! A compositor draws no shadow around a window without decorations and leaves its corners square, so the window looks
+//! flat and its edge is hard to see. [`FrameShadow`] asks winit for a band around the surface that the compositor
+//! treats as shadow, not window (`xdg_surface` window geometry): snapping, tiling and maximizing still go by the
+//! visible edge. Each frame, the app's UI is laid out inside the band ([`FrameShadow::input`]), and
+//! [`FrameShadow::paint`] has the renderer round the window's corners and draw the shadow behind it
+//! (`ViewportCommand::WindowFrame`); a press in the band starts a resize from that edge or corner. winit drops the band
+//! while the window is maximized, fullscreen or tiled, and the UI then fills the window again, square.
 //!
-//! The window has to be transparent ([`transparent`]) and the app's clear colour fully transparent, or the band
-//! shows as a solid strip. X11 and other systems have no band: [`FrameShadow::attach`] returns `None` there. The
-//! shadow is the caller's (a theme's); [`band_for`] sizes the band to hold it.
+//! The window has to be transparent ([`transparent`]) and the app's clear colour fully transparent, or the band shows
+//! as a solid strip. X11 and other systems have no band: [`FrameShadow::attach`] returns `None` there. The shadow is
+//! the caller's (a theme's); [`band_for`] sizes the band to hold it.
 
 use egui::epaint::Shadow;
 use egui::viewport::ResizeDirection;
-use egui::{Color32, Context, CornerRadius, CursorIcon, Id, LayerId, Order, Painter, Pos2, RawInput, Rect, Stroke, StrokeKind, ViewportCommand};
+use egui::{
+    Color32, Context, CornerRadius, CursorIcon, Id, LayerId, Order, Painter, Pos2, RawInput, Rect, Stroke, StrokeKind, ViewportCommand, WindowFrame,
+};
 use std::sync::{Arc, Weak};
 use winit::platform::wayland::WindowExtWayland;
 use winit::window::Window;
@@ -54,22 +58,21 @@ impl FrameShadow {
         }
     }
 
-    /// Each root pass, before the app's UI: paints `shadow` in the band, then `fill` (the app's background, opaque)
-    /// under the whole UI, so the app looks as it does without a band, and `edge` (the window's outline) over it, so
-    /// the window's edge shows on a dark desktop; and starts a resize when the band is pressed. `radius` is the corner
-    /// radius of the visible window.
+    /// Each root pass, before the app's UI: has the renderer round the window's corners to `radius` and draw `shadow`
+    /// behind it, paints `fill` (the app's background, opaque) under the whole UI, so the app looks as it does without
+    /// a band, and `edge` (the window's outline) over it, so the edge shows on a dark desktop; and starts a resize when
+    /// the band is pressed.
     pub fn paint(&self, ctx: &Context, shadow: Shadow, radius: CornerRadius, fill: Color32, edge: Option<Stroke>) {
         let band = self.band(ctx);
+        let content = ctx.content_rect();
+        // A maximized or tiled window fills its space to the corners, with no shadow.
+        set_window_frame(ctx, (band > 0.0).then_some(WindowFrame { rect: content, corner_radius: radius, shadow }));
         if band <= 0.0 {
             return;
         }
-        let content = ctx.content_rect();
         let surface = content.expand(band);
-        // Shapes added to the background layer before the app's panels paint under them. A layer painter clips to the
-        // UI's area, which ends where the band starts, so this one gets the whole surface as its clip.
-        let painter = Painter::new(ctx.clone(), LayerId::background(), surface);
-        painter.add(shadow.as_shape(content, radius));
-        painter.rect_filled(content, radius, fill.to_opaque());
+        // Under the app's panels: added to the background layer before them.
+        Painter::new(ctx.clone(), LayerId::background(), content).rect_filled(content, radius, fill.to_opaque());
         // The outline goes over the UI, whose panels reach the window's edge: in a layer above the app's own.
         if let Some(edge) = edge {
             let over = Painter::new(ctx.clone(), LayerId::new(Order::Foreground, Id::unique("craft_window_frame_edge")), surface);
@@ -82,6 +85,16 @@ impl FrameShadow {
         if ctx.input(|i| i.pointer.primary_pressed()) {
             ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
         }
+    }
+}
+
+/// Hands the renderer `frame` (`ViewportCommand::WindowFrame`) when it changes.
+fn set_window_frame(ctx: &Context, frame: Option<WindowFrame>) {
+    let id = Id::unique("craft_window_frame");
+    let last = ctx.data(|data| data.get_temp::<Option<WindowFrame>>(id));
+    if last != Some(frame) {
+        ctx.data_mut(|data| data.insert_temp(id, frame));
+        ctx.send_viewport_cmd(ViewportCommand::WindowFrame(frame));
     }
 }
 

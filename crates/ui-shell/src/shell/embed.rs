@@ -92,7 +92,7 @@ pub use frame_shadow::{attach_frame_shadow, frame_shadow_input};
 #[cfg(all(feature = "frame-shadow", any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
 mod frame_shadow {
     use craft_window::shadow::{FrameShadow, band_for};
-    use egui::{Context, CornerRadius, Id, RawInput, Shadow};
+    use egui::{Context, Id, RawInput, Shadow};
     use std::sync::Arc;
 
     /// The root window's shadow, and the band it was last given.
@@ -119,7 +119,7 @@ mod frame_shadow {
     /// around `window` (eframe's `CreationContext::winit_window`) that holds the theme's window shadow. Returns whether
     /// the window has one: only a Wayland window does. The root window must be transparent
     /// (`craft_window::shadow::transparent`) and the app's clear colour fully transparent; each frame the app hands
-    /// its raw input to [`frame_shadow_input`], and [`before_ui`](super::before_ui) paints the shadow.
+    /// its raw input to [`frame_shadow_input`], and [`before_ui`](super::before_ui) has the shadow drawn.
     pub fn attach_frame_shadow(ctx: &Context, window: &Arc<winit::window::Window>) -> bool {
         let band = band_for(&theme_shadow(ctx));
         let Some(frame) = FrameShadow::attach(window, band) else { return false };
@@ -134,9 +134,8 @@ mod frame_shadow {
         }
     }
 
-    /// Paints the theme's shadow under the app's UI and its window edge over it, and follows a theme whose shadow needs
-    /// another band. The corners
-    /// stay square: the UI is not clipped to a rounded window.
+    /// Has the renderer draw the theme's shadow behind the window and round its corners to the theme's window radius,
+    /// paints the window's edge over the app's UI, and follows a theme whose shadow needs another band.
     pub(super) fn paint(ctx: &Context) {
         let Some(attached) = attached(ctx) else { return };
         let style = crate::style::app_window_surface(ctx);
@@ -150,7 +149,7 @@ mod frame_shadow {
             crate::style::SurfaceEdge::Border(stroke) => Some(stroke),
             _ => None,
         };
-        attached.frame.paint(ctx, shadow, CornerRadius::ZERO, style.fill, edge);
+        attached.frame.paint(ctx, shadow, style.radius, style.fill, edge);
     }
 }
 
