@@ -257,6 +257,11 @@ const SHOWN_TAB_LETTERS: usize = 3;
 fn host_items_key(body: Id) -> Id {
     sub(body, "host_items")
 }
+/// Where a titled header (not centered) hands forward the room its title and the host's items want, with the gaps
+/// between them, keyed under the group's body id: the end parts' band narrows before the items give way.
+fn titled_line_key(body: Id) -> Id {
+    sub(body, "titled_line")
+}
 
 /// The panel menu button at the header's configured edge.
 pub(super) const MENU: PartKey = PartKey::new("panel_menu");
@@ -281,6 +286,13 @@ struct ShowHidden(bool);
 /// request on a tab in the last pass, or a host's request ([`ask_menu`]).
 #[derive(Clone, Copy, Default)]
 struct MenuAsked(Option<Pos2>);
+
+/// The room a titled header's host items took the last time they showed, kept under the header's id and
+/// [`HOST_ITEMS_ROOM`]: a header that leaves them less shows none, so they never lie under its Close.
+#[derive(Clone, Copy, Default)]
+struct HostItemsRoom(f32);
+/// Where [`HostItemsRoom`] is kept, under the header's id.
+const HOST_ITEMS_ROOM: &str = "host_items_room";
 
 /// Asks the group `group` (its component id, from the dock's group registry) to open its panel menu at `at`: the group
 /// reads it in this pass if it has not run yet, else in the next (`open_panel_menu`).
@@ -1070,8 +1082,9 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
     /// The drag band, then the Float and panel menu buttons when they show, then a titled header's Close button, at
     /// the header's end edge; a menu at the start edge reserves its room there. In a header too narrow for them, the
     /// host's items and the tabs' room (`tabs_keep`), the band narrows to its least (`band_widths`), so the shown tab
-    /// stays visible. The host's items count with the width the header last handed forward for them; before it has,
-    /// they count as none.
+    /// stays visible; in a titled header (not centered) it narrows so the title and the host's items keep their room, and
+    /// only then do the items give way to Close. The host's items count with the width the header last handed forward
+    /// for them; before it has, they count as none.
     fn header_parts(&self, cx: &MeasureCx<'_, Self>) -> HeaderParts {
         let menu = self.menu_room(cx);
         let float = self.float_room(cx);
@@ -1082,6 +1095,12 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
         }
         let button = menu + float + close;
         let parts = HeaderParts::NONE.end(band + button);
+        if self.titled && !self.centered_title && self.extra.is_some() {
+            // The band narrows before the host's items give way to Close (`HostItemsRoom`): the title and the items
+            // keep the room they last wanted, as a tabbed header's tabs do.
+            let line = layout_memory::width(cx.ui.ctx(), titled_line_key(sub(cx.id, "body"))).unwrap_or(0.0);
+            return parts.end_narrows(least + button, line);
+        }
         if self.titled {
             return parts;
         }
@@ -1100,7 +1119,7 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
     /// the shown panel's caption. The tab row is a memoized view
     /// (`tab_row`): it runs when its tabs, its room or the input on it change, else it replays, and what the user did
     /// on it comes out of its outbox. A titled group shows the shown panel's title and count in place of the tab row, and
-    /// leaves its close button to the header's own part at the end edge.
+    /// leaves its close button to the header's own part at the end edge; its items show only where they fit before it.
     fn header(&mut self, ui: &mut Ui, cx: &mut BodyCx<'_>) {
         // A measuring run of the header comes before the real one in some passes: both read the states.
         for (command, state) in &self.command_states {
@@ -1160,6 +1179,7 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
         let strip = ui
             .scope_builder(builder, |ui| {
                 ui.spacing_mut().item_spacing.x = gap; // design: allow[style-mutation](the header lays its title cells with an egui layout and sets that layout's gap)
+                let line_start = ui.cursor();
                 if titled
                     && !self.centered_title
                     && let Some(panel) = shown
@@ -1184,12 +1204,30 @@ impl<P: Clone + Hash + Send + Sync + PartialEq + Debug + 'static> Container for 
                     // the tab row after them: no component runs around them, so a settled header replays.
                     // The cursor moves past each item and the gap after it, so the distance it moves is the room the
                     // items take before the tab row.
+                    // A titled header's items give way to its end parts: where the room after the title is narrower than
+                    // they last took, they don't show, so they never lie under Close; they show again when it widens. A
+                    // centered header keeps its items and moves its title below them instead (`title_below`).
+                    (Some(_), None)
+                        if titled
+                            && !self.centered_title
+                            && cx.memory.recall::<HostItemsRoom>(sub(cx.id, HOST_ITEMS_ROOM)).0 > line_rect.width() + 0.5 =>
+                    {
+                        layout_memory::emit_width(ui.ctx(), host_items_key(cx.id), 0.0);
+                        let wanted = cx.memory.recall::<HostItemsRoom>(sub(cx.id, HOST_ITEMS_ROOM)).0;
+                        let title = if rtl { line_start.max.x - ui.cursor().max.x } else { ui.cursor().min.x - line_start.min.x };
+                        layout_memory::emit_width(ui.ctx(), titled_line_key(cx.id), (title + wanted).max(0.0));
+                    }
                     (Some(hook), None) => {
                         let before = ui.cursor();
                         hook.run(ui, cx);
                         let after = ui.cursor();
                         let took = if rtl { before.max.x - after.max.x } else { after.min.x - before.min.x };
                         layout_memory::emit_width(ui.ctx(), host_items_key(cx.id), took.max(0.0));
+                        if titled && !self.centered_title {
+                            cx.memory.shown::<HostItemsRoom>(sub(cx.id, HOST_ITEMS_ROOM)).0 = took.max(0.0);
+                            let line = if rtl { line_start.max.x - after.max.x } else { after.min.x - line_start.min.x };
+                            layout_memory::emit_width(ui.ctx(), titled_line_key(cx.id), line.max(0.0));
+                        }
                     }
                     // The items run once, at the line's end in the room the tabs leave at their ideal widths, and in
                     // at least `share` of the line where the tabs need more: a row aligned to the end sets their row

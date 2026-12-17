@@ -152,6 +152,56 @@ fn a_titled_group_shows_the_panel_title_and_a_close_button_instead_of_tabs() {
     assert!(closed.get(), "it closes the shown panel");
 }
 
+// A titled header too narrow for its title, the host's items and its end parts drops the items, never laying them
+// under Close: Close stays the one control at its place and still closes the panel. The items come back when the
+// header widens again.
+#[trial]
+fn a_narrow_titled_header_drops_the_hosts_items_before_they_cover_close() {
+    let width = Rc::new(Cell::new(300.0_f32));
+    let closed = Rc::new(Cell::new(false));
+    let (shown_width, seen) = (Rc::clone(&width), Rc::clone(&closed));
+    let panels = vec![PanelTitle::new(PanelKey::new(1), "All tools").closable(true)];
+    let mut fixture = Fixture::new(move |ui| {
+        let out = DockGroup::new(1usize, Titles::from_content(panels.clone()), panels[0].key)
+            .titled()
+            .closable()
+            .extra(|ui, _| {
+                Button::new("Expand").show(ui);
+            })
+            .show_at(ui, Rect::from_min_size(Pos2::new(10.0, 10.0), Vec2::new(shown_width.get(), 240.0)), |_, _| ());
+        if out.output.closed.contains(&panels[0].key) {
+            seen.set(true);
+        }
+    });
+    fixture.settle();
+    let wide = fixture.by_label("Expand").map(|node| node.rect).expect("a wide header shows the host's items");
+    let close = fixture.by_label("Close All tools").map(|node| node.rect).expect("Close shows");
+    let band = fixture.by_label("Move tab group").map(|node| node.rect.width()).expect("the band shows");
+    assert!(!wide.intersects(close), "the items {wide:?} sit clear of Close {close:?}");
+    // Narrow it step by step: the band narrows before the items give way, and the items never lie under Close.
+    let mut last_band = None;
+    for step in 0..60 {
+        width.set(300.0 - 4.0 * step as f32);
+        fixture.settle().idle(2);
+        let Some(items) = fixture.by_label("Expand").map(|node| node.rect) else { break };
+        let close = fixture.by_label("Close All tools").map(|node| node.rect).expect("Close shows");
+        assert!(!items.intersects(close), "at width {} the items {items:?} lie under Close {close:?}", width.get());
+        last_band = fixture.by_label("Move tab group").map(|node| node.rect.width());
+    }
+    let last_band = last_band.expect("the items show at some width");
+    assert!(last_band < band - 0.5, "the band narrows ({band} to {last_band}) before the items give way");
+    // Narrow it until the items would reach Close.
+    width.set((wide.left() - 10.0) + 40.0);
+    fixture.settle().idle(2);
+    let close = fixture.by_label("Close All tools").expect("Close still shows");
+    assert!(fixture.by_label("Expand").is_none(), "with no room before Close the host's items don't show");
+    fixture.click(&close).settle();
+    assert!(closed.get(), "Close still closes the panel");
+    width.set(300.0);
+    fixture.settle().idle(2);
+    assert!(fixture.by_label("Expand").is_some(), "the items show again once the header is wide enough");
+}
+
 #[trial]
 fn tab_follows_the_centered_headers_controls_in_reading_order() {
     use craft_ui::runtime::env::Direction;

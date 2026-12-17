@@ -9,6 +9,9 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - A `DockGroup::titled` header that isn't centered drew its Close button inline after the title and the host's items,
   before the drag band, so it sat partway across the header. Its Close is now the header part at the end edge that
   centered titled headers already use, inset as the title is at the start. Continues storytold/craft-libs#4528.
+- A titled header too narrow for its title, the host's items and its end parts no longer lays the items under Close,
+  where they took its clicks. Its drag band narrows first, as a tabbed header's does, and only then do the items give
+  way; they show again once the header is wide enough.
 
 ### craft-gcode
 
