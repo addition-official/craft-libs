@@ -54,7 +54,7 @@ raw-window-handle = "0.6"
 
 [dev-dependencies]
 # The `frame_shadow` example: a window with an app-drawn title bar and its shadow.
-eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "glow", "wayland", "x11", "default_fonts"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]

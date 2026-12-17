@@ -5,7 +5,8 @@
 //! ```
 //!
 //! Drag the bar to move the window, double-click it to maximize, drag just outside the window's edge to resize.
-//! The terminal says whether the window has a shadow band (only a Wayland window has one).
+//! The terminal says whether the window has a shadow band (only a Wayland window has one) and which renderer draws it:
+//! wgpu, or eframe's OpenGL renderer with `FRAME_SHADOW_GLOW=1`.
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
 mod demo {
@@ -80,7 +81,10 @@ mod demo {
 
     pub fn main() -> eframe::Result {
         let viewport = egui::ViewportBuilder::default().with_inner_size([720.0, 480.0]).with_decorations(false);
-        let options = eframe::NativeOptions { viewport: shadow::transparent(viewport), ..Default::default() };
+        // wgpu, as the Craft apps draw; `FRAME_SHADOW_GLOW=1` tries eframe's OpenGL renderer.
+        let renderer = if std::env::var_os("FRAME_SHADOW_GLOW").is_some() { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
+        println!("renderer: {renderer:?}");
+        let options = eframe::NativeOptions { viewport: shadow::transparent(viewport), renderer, ..Default::default() };
         eframe::run_native(
             "frame-shadow-demo",
             options,
