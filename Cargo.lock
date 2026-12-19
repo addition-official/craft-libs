@@ -5992,7 +5992,7 @@ dependencies = [
 [[package]]
 name = "ecolor"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "bytemuck",
  "emath",
@@ -6051,7 +6051,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -6087,7 +6087,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "accesskit",
  "ahash",
@@ -6106,7 +6106,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -6125,7 +6125,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -6146,7 +6146,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "bytemuck",
  "egui",
@@ -6159,7 +6159,7 @@ dependencies = [
 [[package]]
 name = "egui_kittest"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "eframe",
  "egui",
@@ -6236,7 +6236,7 @@ dependencies = [
 [[package]]
 name = "emath"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "bytemuck",
 ]
@@ -6309,7 +6309,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -6335,7 +6335,7 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.37.0"
-source = "git+https://github.com/addition-official/egui.git?rev=d28d61bf28998c2a5f76163a5675e50b45210b37#d28d61bf28998c2a5f76163a5675e50b45210b37"
+source = "git+https://github.com/addition-official/egui.git?rev=c75beb3fc2a2e3f53de6b20121eb05637ec08b86#c75beb3fc2a2e3f53de6b20121eb05637ec08b86"
 dependencies = [
  "brotli 9.1.1",
  "brotli-decompressor 6.3.1",
@@ -14676,7 +14676,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
-source = "git+https://github.com/addition-official/winit.git?rev=08cb1e5f935073043b0772118a6f35a48c5756e4#08cb1e5f935073043b0772118a6f35a48c5756e4"
+source = "git+https://github.com/addition-official/winit.git?rev=294de746bbc7107d00fb2da9e7a2247908d23ccb#294de746bbc7107d00fb2da9e7a2247908d23ccb"
 dependencies = [
  "ahash",
  "android-activity",
