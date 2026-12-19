@@ -569,3 +569,29 @@ fn escape_ends_a_title_row_drag() {
         assert_eq!(bed.layout(), with_window(), "nothing moved");
     }
 }
+
+/// A drag held still, lifted or over a spot, with the motion run out, runs one pass a frame and asks for no other: the
+/// preview stays as it is without discarding passes or repainting.
+#[trial]
+fn a_held_preview_runs_one_pass_a_frame_and_asks_for_no_repaint() {
+    for motion in [MotionMode::Full, MotionMode::Reduced] {
+        for over_spot in [false, true] {
+            let mut bed = bed_in(docked(), live(), motion);
+            let (lower, _) = bed.body(6).expect("the lower group shows");
+            let grab = bed.tab(5).center();
+            let to = if over_spot { Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1) } else { on_canvas(&bed) };
+            bed.drag(grab, to);
+            bed.rest();
+            for _ in 0..4 {
+                bed.fixture.frame(Vec::new());
+                let (passes, repaint) = (bed.fixture.passes(), bed.fixture.repaint_requested());
+                assert_eq!(
+                    (passes, repaint),
+                    (1, false),
+                    "held still ({motion:?}, over a spot: {over_spot}), a frame runs one pass and asks for no other"
+                );
+            }
+            bed.escape();
+        }
+    }
+}
