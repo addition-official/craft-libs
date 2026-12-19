@@ -295,6 +295,8 @@ pub(crate) struct Shapes {
     /// The screen rects the running pass's components follow the pointer in ([`follows_pointer`]): a move there runs a
     /// pass whatever lies under it.
     this_follows: Vec<Rect>,
+    /// The layers the running pass lets the pointer through ([`pass_through`]), made click-through at its end.
+    this_through: Vec<Layer>,
     /// The viewport's shown, interactable layers as its last finished pass left them, bottom first, each with its
     /// screen rect and whether egui's modal gate lets it take input, and the top modal layer ([`end_pass`]): where the
     /// pointer-move gate finds the layer under a point of a window other than the one egui's memory reads.
@@ -986,6 +988,12 @@ pub fn gate_pointer_moves(ctx: &Context) {
 /// The end hook: keeps the running viewport's layers for [`move_needs_pass`], which egui asks between passes, when its
 /// memory reads only the main window's areas.
 pub(crate) fn end_pass(ctx: &Context) {
+    let through = PerViewport::<Shapes>::with(ctx, pass::current_viewport(ctx), |record| std::mem::take(&mut record.this_through));
+    for layer in through {
+        if let Some(state) = egui::AreaState::load(ctx, layer.id).filter(|state| state.interactable) {
+            ctx.memory_mut(|memory| memory.areas_mut().set_state(layer, egui::AreaState { interactable: false, ..state }));
+        }
+    }
     let layers = areas::interactive_layers(ctx, None).into_iter().map(|(layer, rect)| (layer, rect, areas::above_modal_layer(ctx, layer))).collect();
     let modal = areas::top_modal_layer(ctx);
     PerViewport::<Shapes>::with(ctx, pass::current_viewport(ctx), |record| record.layers = (layers, modal));
@@ -1907,12 +1915,8 @@ pub(crate) fn root_bounds(ctx: &Context, root: Id) -> Option<(ViewportId, Layer,
     })
 }
 
-/// Lets the pointer through `layers` until their hosts show them again: egui's hit test and the runtime's resolution
-/// of what lies under a point skip them, as through a moving window.
+/// Lets the pointer through `layers` from the next hit test on, while the running code asks it in every pass: they are
+/// made click-through at the end of the pass, after every layer has shown, as through a moving window.
 pub fn pass_through(ctx: &Context, layers: &[egui::LayerId]) {
-    for layer in layers {
-        if let Some(state) = egui::AreaState::load(ctx, layer.id).filter(|state| state.interactable) {
-            ctx.memory_mut(|memory| memory.areas_mut().set_state(*layer, egui::AreaState { interactable: false, ..state }));
-        }
-    }
+    PerViewport::<Shapes>::with(ctx, pass::current_viewport(ctx), |record| record.this_through.extend_from_slice(layers));
 }
