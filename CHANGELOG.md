@@ -4,6 +4,23 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-window, craft-ui: a shadow and rounded corners around app-drawn windows on Wayland
+
+- On Wayland, a window whose title bar the app draws (`Frame::Integrated`) had no shadow and square corners, unlike
+  the windows around it. New `craft_window::shadow` (feature `shadow`): `FrameShadow` keeps a band around such a
+  window that the compositor treats as shadow, lays the UI out inside it, and has the renderer round the window's
+  corners and draw the shadow behind it (egui `ViewportCommand::WindowFrame`). A press in the band resizes the
+  window. Maximized, fullscreen and tiled windows stay square without a shadow. X11 and other systems are unchanged.
+- New `craft_ui::embed::attach_frame_shadow(ctx, window)` for the root window and `attach_window_shadow(ctx,
+  viewport, window)` for any other (eframe's `ViewportHooks::window_attached`), behind the `frame-shadow` feature
+  (`craft`: `ui-frame-shadow`, `window-shadow`). They give the window the theme's floating-window shadow, corner
+  radius and outline (new `style::app_window_surface`). Each window keeps its own, and a closed window's is
+  forgotten. An app turns it on only on Wayland with its own title bar: make the window transparent
+  (`craft_window::shadow::transparent`), attach it once the window exists, and return a fully transparent
+  `App::clear_color` while one is attached. Apps that don't call these are unchanged.
+- The winit and egui pins move to revisions with storytold/winit#74 (`WindowExtWayland::set_client_inset`) and
+  storytold/egui#129 (`ViewportCommand::WindowFrame`); an app moves its own winit and egui patches with them.
+
 ### craft-ui-contract: a live room in a memoized view
 
 - `contract::LiveRoom` lets a memoized view leave a room in its flow for content that changes in nearly every pass,

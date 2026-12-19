@@ -1050,6 +1050,7 @@ tracked = ["dep:craft-tracked"]
 tracked-serde = ["tracked", "craft-tracked/serde"]
 
 ui-app = ["ui", "craft-ui/app"]
+ui-frame-shadow = ["ui", "craft-ui/frame-shadow"]
 ui-cloud = ["ui", "craft-ui/cloud"]
 ui-color_fonts = ["ui", "craft-ui/color_fonts"]
 ui-esign = ["ui", "craft-ui/esign"]
@@ -1129,6 +1130,7 @@ webp-vp8 = ["webp", "craft-webp/vp8"]
 
 window = ["dep:craft-window"]
 window-appkit = ["window", "craft-window/appkit"]
+window-shadow = ["window", "craft-window/shadow"]
 
 wordmodel = ["dep:craft-wordmodel"]
 wordmodel-test-support = ["wordmodel", "craft-wordmodel/test-support"]

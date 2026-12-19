@@ -184,3 +184,10 @@ pub(crate) fn surface_style(tokens: &UiTokens, kind: SurfaceKind) -> SurfaceStyl
     };
     SurfaceStyle { fill: color(fill), radius: UiTokens::corner(radius), edge, shadow }
 }
+
+/// The look of a window whose frame the app draws (the root window under the app's own title bar): a floating
+/// window's surface in the running viewport's root theme, so its shadow, corner radius and edge follow the theme as a
+/// floating panel's do.
+pub fn app_window_surface(ctx: &egui::Context) -> SurfaceStyle {
+    surface_style(&crate::runtime::env::Env::of_root(ctx).tokens, SurfaceKind::Floating)
+}
