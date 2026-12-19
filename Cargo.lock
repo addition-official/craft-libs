@@ -5399,6 +5399,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wayland-client",
+ "winit",
  "winsafe",
  "x11rb",
 ]

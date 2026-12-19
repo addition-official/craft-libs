@@ -14,6 +14,8 @@ ui = ["dep:egui"]
 # and Core Graphics' key state. `native_menu`: the application menu bar
 # on macOS (other platforms build the same API as no-ops).
 appkit = ["dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-graphics", "dep:objc2-foundation", "dep:muda", "dep:craft-appkit"]
+# `shadow::FrameShadow`: a shadow around an app-drawn frame on Wayland, in a band winit keeps for it.
+shadow = ["ui", "dep:winit"]
 
 [dependencies]
 egui = { workspace = true, optional = true }
@@ -28,6 +30,7 @@ serde_json = { workspace = true }
 # `caps_lock` reads the XKB lock state of an X11 window (XWayland included) over x11rb.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 wayland-client = "0.31"
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen"], optional = true }
 x11rb = { version = "0.13", default-features = false, features = ["xkb"] }
 
 # `mac::set_movable` (`NSWindow.movable`), `mac::measure` (button frames, OS version), `system::SystemWindows`
