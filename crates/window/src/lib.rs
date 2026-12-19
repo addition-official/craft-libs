@@ -77,6 +77,8 @@ pub mod system;
 mod win32;
 
 pub mod restore;
+#[cfg(all(feature = "shadow", any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+pub mod shadow;
 
 pub use list::{Closed, WindowId, WindowList};
 pub use lock_state::caps_lock;
