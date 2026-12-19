@@ -18,6 +18,7 @@ use egui::viewport::ResizeDirection;
 use egui::{
     Color32, Context, CornerRadius, CursorIcon, Id, LayerId, Order, Painter, Pos2, RawInput, Rect, Stroke, StrokeKind, ViewportCommand, WindowFrame,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use winit::platform::wayland::WindowExtWayland;
 use winit::window::Window;
@@ -26,6 +27,9 @@ use winit::window::Window;
 #[derive(Clone)]
 pub struct FrameShadow {
     window: Weak<Window>,
+    /// Where the frame last handed to this window's renderer is kept: one for each attach, so a window opened again
+    /// (a new window of the same viewport) is handed its frame again.
+    sent: Id,
 }
 
 impl FrameShadow {
@@ -42,7 +46,9 @@ impl FrameShadow {
         let open = window.upgrade()?;
         open.xdg_toplevel()?;
         open.set_client_inset(band);
-        Some(Self { window })
+        static ATTACHED: AtomicU64 = AtomicU64::new(0);
+        let sent = Id::unique("craft_window_frame").with(ATTACHED.fetch_add(1, Ordering::Relaxed));
+        Some(Self { window, sent })
     }
 
     /// Changes the band's width (a theme with another shadow).
@@ -76,15 +82,16 @@ impl FrameShadow {
     /// a band, and `edge` (the window's outline) over it, so the edge shows on a dark desktop; and starts a resize when
     /// the band is pressed.
     pub fn paint(&self, ctx: &Context, shadow: Shadow, radius: CornerRadius, fill: Color32, edge: Option<Stroke>) {
-        paint_frame(ctx, self.band(ctx), shadow, radius, fill, edge);
+        paint_frame(ctx, self.sent, self.band(ctx), shadow, radius, fill, edge);
     }
 }
 
-/// [`FrameShadow::paint`] for a window whose band is `band` points wide, in the pass of that window.
-fn paint_frame(ctx: &Context, band: f32, shadow: Shadow, radius: CornerRadius, fill: Color32, edge: Option<Stroke>) {
+/// [`FrameShadow::paint`] for a window whose band is `band` points wide, in the pass of that window; `sent` is where
+/// the frame last handed to it is kept.
+fn paint_frame(ctx: &Context, sent: Id, band: f32, shadow: Shadow, radius: CornerRadius, fill: Color32, edge: Option<Stroke>) {
     let content = ctx.content_rect();
     // A maximized or tiled window fills its space to the corners, with no shadow.
-    set_window_frame(ctx, (band > 0.0).then_some(WindowFrame { rect: content, corner_radius: radius, shadow }));
+    set_window_frame(ctx, sent, (band > 0.0).then_some(WindowFrame { rect: content, corner_radius: radius, shadow }));
     if band <= 0.0 {
         return;
     }
@@ -105,13 +112,13 @@ fn paint_frame(ctx: &Context, band: f32, shadow: Shadow, radius: CornerRadius, f
     }
 }
 
-/// Hands the renderer of the window in this pass `frame` (`ViewportCommand::WindowFrame`) when it changes. Each window
-/// keeps the frame it was last given, so one window's frame never hides another's change.
-fn set_window_frame(ctx: &Context, frame: Option<WindowFrame>) {
-    let id = Id::unique("craft_window_frame").with(ctx.viewport_id());
-    let last = ctx.data(|data| data.get_temp::<Option<WindowFrame>>(id));
+/// Hands the renderer of the window in this pass `frame` (`ViewportCommand::WindowFrame`) when it differs from the one
+/// kept at `sent`. Each window keeps its own, so one window's frame never hides another's change, and a window opened
+/// again starts with none.
+fn set_window_frame(ctx: &Context, sent: Id, frame: Option<WindowFrame>) {
+    let last = ctx.data(|data| data.get_temp::<Option<WindowFrame>>(sent));
     if last != Some(frame) {
-        ctx.data_mut(|data| data.insert_temp(id, frame));
+        ctx.data_mut(|data| data.insert_temp(sent, frame));
         ctx.send_viewport_cmd(ViewportCommand::WindowFrame(frame));
     }
 }
@@ -183,7 +190,7 @@ mod tests {
     use super::{band_edge, band_for, content_rect, paint_frame};
     use egui::epaint::Shadow;
     use egui::viewport::ResizeDirection::*;
-    use egui::{Color32, Context, CornerRadius, RawInput, Rect, ViewportCommand, ViewportId, WindowFrame, pos2, vec2};
+    use egui::{Color32, Context, CornerRadius, Id, RawInput, Rect, ViewportCommand, ViewportId, WindowFrame, pos2, vec2};
 
     const BAND: f32 = 12.0;
 
@@ -230,11 +237,11 @@ mod tests {
     }
 
     /// One pass of the window `viewport` with a band `band` points wide: the frames its renderer was handed.
-    fn frames_sent(ctx: &Context, viewport: ViewportId, band: f32) -> Vec<Option<WindowFrame>> {
+    fn frames_sent(ctx: &Context, viewport: ViewportId, sent: Id, band: f32) -> Vec<Option<WindowFrame>> {
         let mut raw = RawInput { viewport_id: viewport, screen_rect: Some(surface()), ..Default::default() };
         raw.viewports.insert(viewport, egui::ViewportInfo::default());
         let shadow = Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::BLACK };
-        let output = ctx.run_ui(raw, |ui| paint_frame(ui.ctx(), band, shadow, CornerRadius::same(8), Color32::WHITE, None));
+        let output = ctx.run_ui(raw, |ui| paint_frame(ui.ctx(), sent, band, shadow, CornerRadius::same(8), Color32::WHITE, None));
         let frames = output
             .viewport_output
             .get(&viewport)
@@ -253,11 +260,21 @@ mod tests {
     fn each_window_keeps_its_own_frame() {
         let ctx = Context::default();
         let other = ViewportId::from_hash_of("document");
-        assert_eq!(frames_sent(&ctx, ViewportId::ROOT, BAND).len(), 1, "the first pass hands the root window its frame");
-        let maximized = frames_sent(&ctx, other, 0.0);
+        let (root_sent, other_sent) = (Id::unique("root"), Id::unique("other"));
+        assert_eq!(frames_sent(&ctx, ViewportId::ROOT, root_sent, BAND).len(), 1, "the first pass hands the root window its frame");
+        let maximized = frames_sent(&ctx, other, other_sent, 0.0);
         assert_eq!(maximized, vec![None], "a maximized window is handed no frame: square, no shadow");
         // The other window's frame doesn't replace the root's: the root's next pass has nothing new to hand over.
-        assert!(frames_sent(&ctx, ViewportId::ROOT, BAND).is_empty(), "the root window keeps its frame");
-        assert!(frames_sent(&ctx, other, 0.0).is_empty(), "and the other window keeps its own");
+        assert!(frames_sent(&ctx, ViewportId::ROOT, root_sent, BAND).is_empty(), "the root window keeps its frame");
+        assert!(frames_sent(&ctx, other, other_sent, 0.0).is_empty(), "and the other window keeps its own");
+    }
+
+    #[test]
+    fn a_window_opened_again_is_handed_its_frame_again() {
+        let ctx = Context::default();
+        let document = ViewportId::from_hash_of("document");
+        assert_eq!(frames_sent(&ctx, document, Id::unique("first window"), BAND).len(), 1);
+        // Closed and opened again at the same size: a new window, whose renderer has no frame yet.
+        assert_eq!(frames_sent(&ctx, document, Id::unique("second window"), BAND).len(), 1, "the new window gets rounded corners and a shadow");
     }
 }
