@@ -733,6 +733,48 @@ impl<P: Clone + Send + 'static> DockTargets<P> {
     }
 }
 
+/// The registries of some docks as one pass left them, which a live drag keeps from the pass that showed its unit
+/// lifted ([`DockTargets::keep`]) and puts back while it shows a drop's layout ([`DockTargets::restore`]), so the spots stay
+/// where the layout without the unit has them.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[doc(hidden)]
+pub struct KeptTargets<P>(Vec<(Id, DockTargets<P>)>);
+
+impl<P: Clone + Send + 'static> DockTargets<P> {
+    /// The registries the running pass made so far for the docks `docks` names.
+    #[doc(hidden)]
+    pub fn keep(ctx: &Context, docks: impl Fn(Id) -> bool) -> KeptTargets<P> {
+        let kept = Self::with_pass(ctx, |pass| pass.now.iter().filter(|(id, _)| docks(*id)).cloned().collect());
+        KeptTargets(kept.unwrap_or_default())
+    }
+
+    /// Replaces the running pass's registries of the docks `docks` names with `kept`: the pass after resolves drops by
+    /// them.
+    #[doc(hidden)]
+    pub fn restore(ctx: &Context, kept: &KeptTargets<P>, docks: impl Fn(Id) -> bool) {
+        Self::with_pass(ctx, |pass| {
+            pass.now.retain(|(id, _)| !docks(*id));
+            pass.now.extend(kept.0.iter().cloned());
+        });
+    }
+
+    /// The dock among `docks` whose group lies on the topmost layer at `at`, by the previous pass's registrations, as the
+    /// drag session finds the target under the pointer: `None` where only the window's base lies there (a dock area's
+    /// docked tree), and where no group of `docks` lies on the top layer.
+    #[doc(hidden)]
+    pub fn dock_at(ctx: &Context, docks: &[Id], at: Pos2) -> Option<Id> {
+        let top = crate::contract::overlay::layer_above_background_at(ctx, at)?;
+        Self::with_pass(ctx, |pass| {
+            pass.before
+                .iter()
+                .filter(|(id, _)| docks.contains(id))
+                .find(|(_, targets)| targets.groups.iter().any(|group| group.layer == top && group.rect.contains(at)))
+                .map(|(id, _)| *id)
+        })
+        .flatten()
+    }
+}
+
 /// The registrations of a pass. A settled memoized view's run record keeps each one to make it again and compares it
 /// with a real run's, so the panel type is `Sync`, `PartialEq` and `Debug`.
 impl<P: Clone + PartialEq + Debug + Send + Sync + 'static> DockTargets<P> {

@@ -18,6 +18,7 @@ pub(crate) mod edit;
 pub(crate) mod focus;
 pub(crate) mod internals;
 pub(crate) mod list;
+pub(crate) mod live_chaos;
 pub(crate) mod popup_surface;
 pub(crate) mod prompts_keys;
 

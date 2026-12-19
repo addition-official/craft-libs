@@ -36,6 +36,28 @@ craft_ui::words! {
         /// The name of the switcher's command menu.
         workspace_menu: "workspaceSwitcher.menu" = "Workspace";
 
+        /// Said while a panel is dragged live, when a release would add it to a group's tabs. `{name}` stands for the
+        /// dragged panel's label, `{target}` for the label of the panel the group shows.
+        drag_to_tabs: template "dockDrag.tabs" = "Release to add {name} to the tabs of {target}";
+        /// Said while a panel is dragged live, when a release would dock it beside a group. `{name}` stands for the
+        /// dragged panel's label, `{target}` for the label of the panel the group shows.
+        drag_beside: template "dockDrag.beside" = "Release to dock {name} beside {target}";
+        /// Said while a panel is dragged live, when a release would dock it as a new column of a dock. `{name}` stands
+        /// for the dragged panel's label.
+        drag_to_column: template "dockDrag.column" = "Release to dock {name} in a new column";
+        /// Said while a panel is dragged live, when a release would dock it along an edge of the layout. `{name}` stands
+        /// for the dragged panel's label.
+        drag_to_edge: template "dockDrag.edge" = "Release to dock {name} along the edge";
+        /// Said while a panel is dragged live, when a release would open a new dock with it. `{name}` stands for the
+        /// dragged panel's label.
+        drag_to_new_dock: template "dockDrag.newDock" = "Release to open a new dock with {name}";
+        /// Said while a panel is dragged live, when a release would float it where it shows. `{name}` stands for the
+        /// dragged panel's label.
+        drag_to_float: template "dockDrag.float" = "Release to float {name} here";
+        /// Said while a panel is dragged live, when a release would leave it where it was. `{name}` stands for the
+        /// dragged panel's label.
+        drag_home: template "dockDrag.home" = "Release to leave {name} where it was";
+
         // PaneArea
         /// The name of a pane's menu.
         pane_menu: "paneArea.menu" = "Pane options";

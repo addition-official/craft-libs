@@ -170,6 +170,13 @@ pub struct DockConfig {
     /// active look around it, or [`ActiveLook::Control`] beside [`PanelTabLook::Block`] tabs). The panels' own
     /// controls keep the look around the dock.
     pub rail_active_look: Option<ActiveLook>,
+    /// A dragged panel, group, column or floating window moves itself instead of a ghost marking where it would land.
+    /// The unit lifts out of the layout and follows the pointer above everything in a floating window's look, keeping
+    /// the point grabbed under the pointer, and the layout closes up where it was. Over a spot where a release docks it,
+    /// the dock shows the layout that drop makes, with the unit easing into its place; a release there makes exactly
+    /// that drop, a release elsewhere floats it where it shows, and Escape or a lost press changes nothing. An empty
+    /// dock side catches the drop from about half the width the dock opens to. Off: the ghost marks the drop.
+    pub live_drag: bool,
 }
 
 /// Where a group's panel menu lists the dock's rows (Close, Float, Move, Maximize) against the host's own rows.
@@ -219,6 +226,7 @@ impl Default for DockConfig {
             flyout_pointer_keeps_focus: false,
             menu_order: DockMenuOrder::HostFirst,
             rail_active_look: None,
+            live_drag: false,
         }
     }
 }
@@ -235,6 +243,13 @@ impl DockConfig {
     #[must_use]
     pub fn menu_order(mut self, order: DockMenuOrder) -> Self {
         self.menu_order = order;
+        self
+    }
+
+    /// Live dragging on or off ([`live_drag`](Self::live_drag)).
+    #[must_use]
+    pub fn live_drag(mut self, on: bool) -> Self {
+        self.live_drag = on;
         self
     }
 
