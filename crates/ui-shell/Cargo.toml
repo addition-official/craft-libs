@@ -19,6 +19,8 @@ suite = ["testing", "craft-ui-panels/suite"]
 default = []
 # `shell::app`: the eframe entry point.
 app = ["dep:eframe"]
+# `embed::attach_frame_shadow`: the theme's window shadow around an app-drawn title bar on Wayland.
+frame-shadow = ["dep:winit", "craft-window/shadow"]
 # `craft_ui::testing`.
 testing = ["craft-ui-panels/testing"]
 
@@ -31,6 +33,7 @@ craft-theme = { workspace = true }
 craft-ui-macros = { workspace = true }
 egui = { workspace = true }
 eframe = { version = "0.37", default-features = false, features = ["wgpu", "x11", "default_fonts"], optional = true }
+winit = { version = "0.30", default-features = false, optional = true }
 craft-host = { workspace = true }
 # `ui`: `desktop::fits`, for `embed::before_ui`'s first fit.
 craft-window = { workspace = true, features = ["ui"] }

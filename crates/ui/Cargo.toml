@@ -20,6 +20,8 @@ suite = ["testing", "craft-ui-contract/suite", "craft-ui-widgets/suite", "craft-
 default = []
 # `shell::app`: the eframe entry point.
 app = ["craft-ui-shell/app"]
+# `embed::attach_frame_shadow`: the theme's window shadow around an app-drawn title bar on Wayland.
+frame-shadow = ["craft-ui-shell/frame-shadow"]
 # `craft_ui::testing`: the fixture and suite runner, with every crate's test helpers.
 testing = [
     "craft-ui-contract/testing",
