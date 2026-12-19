@@ -53,6 +53,8 @@ craft-win32 = { workspace = true }
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+# The `frame_shadow` example: a window with an app-drawn title bar and its shadow.
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "glow", "wayland", "x11", "default_fonts"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
@@ -60,3 +62,7 @@ winsafe = { version = "0.0.29", default-features = false, features = ["gui"] }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "frame_shadow"
+required-features = ["shadow"]

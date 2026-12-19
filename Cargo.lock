@@ -5388,6 +5388,7 @@ dependencies = [
  "craft-host",
  "craft-settings",
  "craft-win32",
+ "eframe",
  "egui",
  "muda",
  "objc2 0.6.5",
