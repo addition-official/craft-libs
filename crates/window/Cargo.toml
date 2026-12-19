@@ -14,6 +14,8 @@ ui = ["dep:egui"]
 # `native_menu`: the application menu bar
 # on macOS (other platforms build the same API as no-ops).
 appkit = ["dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:muda"]
+# `shadow::FrameShadow`: a shadow around an app-drawn frame on Wayland, in a band winit keeps for it.
+shadow = ["ui", "dep:winit"]
 
 [dependencies]
 egui = { workspace = true, optional = true }
@@ -27,6 +29,7 @@ serde_json = { workspace = true }
 # Only Linux and the BSDs probe a Wayland compositor; everywhere else the frame is the OS's.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
 wayland-client = "0.31"
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen"], optional = true }
 
 # `mac::set_movable` (`NSWindow.movable`), `mac::measure` (button frames, OS version), `system::SystemWindows`
 # (`NSEvent` pointer, buttons and modifiers, `NSScreen` for the primary screen),
