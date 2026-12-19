@@ -1040,7 +1040,7 @@ impl<'a, P: Clone + Eq + Hash + Debug + Send + Sync + 'static> DockArea<'a, P> {
         let shown = root.show(ui, |ui, body| {
             let Some(sizes) = body.style::<DockRoot<'_, DockDropped<P>>>().map(|style| area_sizes(*style.sizes(), &config)) else { return };
             // A live drag shows the workspace as the drag would leave it, which the pass only shows.
-            let live = if config.live_drag && error.is_none() { drops.live_pass(&ctx, body, &current, sizes) } else { None };
+            let live = if config.live_drag && error.is_none() { drops.live_pass(ui, body, &current, sizes) } else { None };
             let shown_workspace = live.as_ref().map_or(&current, |live| &live.workspace);
             // While a unit is lifted, the band that opens a new dock reaches about half the width the dock opens to.
             let sizes = if live.is_some() { live_sizes(sizes) } else { sizes };
@@ -1581,7 +1581,8 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
     /// What the area shows in this pass of a live drag of a unit that started in it, and what a release makes; `None`
     /// without such a drag, which forgets the last one. The drag of a unit that may not move, one out of a collapsed
     /// column's icons, or one in an OS window shows its ghost as without `live_drag`.
-    fn live_pass(&self, ctx: &Context, body: &mut BodyCx<'_>, current: &Arc<Workspace<P>>, sizes: DockSizes) -> Option<LivePass<P>> {
+    fn live_pass(&self, ui: &Ui, body: &mut BodyCx<'_>, current: &Arc<Workspace<P>>, sizes: DockSizes) -> Option<LivePass<P>> {
+        let ctx = ui.ctx();
         let slot = live_slot(self.dock);
         // A window in an OS window of its own moves with the OS, which the app window cannot show it under.
         let in_os_window =
@@ -1637,19 +1638,36 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         let revealed = [revealed_dock_registry(self.dock, DockEdge::Start), revealed_dock_registry(self.dock, DockEdge::End)];
         let window_docks: Vec<Id> = lifted_layout.floating.iter().map(|window| window_dock(self.dock, window.id)).chain(revealed).collect();
         // The spot under the pointer, by the registries of the layout without the unit, once a pass has shown it.
+        if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
+            eprintln!(
+                "live drag: kept {:?}, area {:?}",
+                last.as_ref().and_then(|last| last.kept.as_ref()).map(|(_, room)| *room),
+                body.rect
+            );
+        }
         let resolves = !released
             && last.as_ref().and_then(|last| last.kept.as_ref()).is_some_and(|(_, room)| *room == body.rect)
             && !drag::drop_modifiers(ctx).cmd
             && !(running.title_row && !self.config.title_bar_docks);
         let spot = resolves
             .then(|| {
+                let top = crate::contract::overlay::layer_above_background_at(ctx, running.at);
                 let dock = match DockTargets::<P>::dock_at(ctx, &window_docks, running.at) {
                     Some(dock) => dock,
-                    // A layer of something else (a popup, another window) lies over the area there.
-                    None if crate::contract::overlay::layer_above_background_at(ctx, running.at).is_some() => return None,
+                    // A layer other than the area's own (a popup, another window) lies over the area there.
+                    None if top.is_some_and(|top| top != ui.layer_id()) => {
+                        if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
+                            eprintln!("live drag: at {:?}, top layer {top:?} is not the area's {:?}", running.at, ui.layer_id());
+                        }
+                        return None;
+                    }
                     None => self.dock,
                 };
-                let (spot, _) = DockTargets::<P>::resolve(ctx, dock, running.at)?;
+                let found = DockTargets::<P>::resolve(ctx, dock, running.at);
+                if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
+                    eprintln!("live drag: at {:?}, area layer {:?}, top {top:?}, spot {:?}", running.at, ui.layer_id(), found.as_ref().map(|(spot, _)| spot));
+                }
+                let (spot, _) = found?;
                 let shown = live::spot_shown(&real, &spot, unit, self.permissions)?;
                 Some((dock, spot, shown))
             })
