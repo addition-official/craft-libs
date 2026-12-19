@@ -11,7 +11,7 @@ rectangle next to the other windows. The fix has three layers, each in its own r
 strip around its window that the compositor treats as shadow, not window; **egui**'s renderers round the window's
 corners and draw the shadow behind the window; **craft-libs** connects both to the theme (shadow size, outline,
 corner radius) for every Craft app. Then each app turns it on with a few lines. The user tested every layer on
-their KDE Plasma laptop through a craft-libs example (see section 6) and was happy with the look.
+their own KDE Plasma machine through a craft-libs example (see section 6) and was happy with the look.
 
 ## 2. The user (read this first)
 
@@ -20,9 +20,8 @@ their KDE Plasma laptop through a craft-libs example (see section 6) and was hap
 - **Nothing goes upstream before they've tested it.** No draft PRs ("if it's not ready, don't open it").
 - They open PRs and post replies themselves, from links and text you give them (see section 8 for why).
 - **American English**, and **no em dashes** in anything you write for them.
-- They're on Ubuntu 26.04, **KDE Plasma 6, Wayland**, AMD Ryzen 7 7730U laptop (8 cores / 16 threads), Central
-  Time. Building PdfCraft in release mode on the laptop makes it unusable (memory), so: small examples on the
-  laptop, full builds on GitHub Actions (section 7) or in the cloud.
+- They're on Linux, **KDE Plasma 6, Wayland**. Full PdfCraft release builds are too heavy for their machine, so:
+  small examples locally, full builds on GitHub Actions (section 7) or in the cloud.
 - They prefer PdfCraft's own title bar over KDE's ("Use system title bar" off).
 - They work with three chats: this PdfCraft chat (after the handoff, the only PdfCraft one), a **WordCraft chat**
   (WordCraft's own title bar; it opened storytold/craft-libs#9776 and wrote the plan in section 5), and before, a
@@ -169,7 +168,7 @@ craft-libs merges. Dialogs stay flat.
 
 ## 6. Testing with the user (the example, not full builds)
 
-The user tests on their laptop with craft-window's example, which builds in minutes:
+The user tests on their machine with craft-window's example, which builds in minutes:
 
 ```bash
 git clone --depth 1 --branch claude/frame-corners https://github.com/addition-official/craft-libs ~/craft-libs-pr && cd ~/craft-libs-pr && nice -n 19 cargo run -p craft-window --features shadow --example frame_shadow -j 8
@@ -178,7 +177,7 @@ git clone --depth 1 --branch claude/frame-corners https://github.com/addition-of
 (If `~/craft-libs-pr` exists: `git fetch --depth 5 origin <branch> && git reset --hard FETCH_HEAD`.) The terminal
 prints whether the band attached and the renderer. Ask for a corner screenshot over a white browser page, one over
 the dark desktop, and maximized/snapped/resize checks. Use `nice -n 19` and `-j 8`; never a full PdfCraft release
-build on the laptop.
+build on the user's machine.
 
 Past findings worth knowing: the shadow was first invisible because `Painter::with_clip_rect` only narrows the
 layer's clip (use `Painter::new` with the whole surface); the window was dim because the shadow was painted on top;
@@ -225,9 +224,7 @@ the outline mattered most on a dark desktop.
 
 ## 9. Scheduled check
 
-This chat had a daily 9:42 AM Central check of winit#74 and egui#129; it is deleted at handoff. If the user wants
-it, set up one in the PdfCraft chat covering all open PRs (no nights: 9:42 AM Central, cron
-`CRON_TZ=America/Chicago 42 9 * * *`), reporting only changes, never pushing or posting without the user.
+Replaced by the PdfCraft manager's daily cloud check (see NOTES.md on addition-official/pdfcraft `claude/notes`).
 
 ## 10. Branches on the user's forks, and what to do with them
 
