@@ -1,5 +1,5 @@
-//! A shadow and rounded corners around a root window whose frame the app draws ([`crate::policy::Frame::Integrated`]),
-//! on Wayland.
+//! A shadow and rounded corners around a window whose frame the app draws ([`crate::policy::Frame::Integrated`]), on
+//! Wayland. Each window has its own: an app with several windows attaches one to each.
 //!
 //! A compositor draws no shadow around a window without decorations and leaves its corners square, so the window looks
 //! flat and its edge is hard to see. [`FrameShadow`] asks winit for a band around the surface that the compositor
@@ -22,19 +22,27 @@ use std::sync::{Arc, Weak};
 use winit::platform::wayland::WindowExtWayland;
 use winit::window::Window;
 
-/// The shadow band of the root window: see the [module docs](self).
+/// The shadow band of one window: see the [module docs](self).
 #[derive(Clone)]
 pub struct FrameShadow {
     window: Weak<Window>,
 }
 
 impl FrameShadow {
-    /// Asks for a band `band` logical pixels wide ([`band_for`]) on `window` (the root window, from eframe's
-    /// `CreationContext::winit_window`). `None` where the window has no band: anything but a Wayland window.
+    /// Asks for a band `band` logical pixels wide ([`band_for`]) on `window` (the root window from eframe's
+    /// `CreationContext::winit_window`, or another window when it is attached). `None` where the window has no band:
+    /// anything but a Wayland window.
     pub fn attach(window: &Arc<Window>, band: u32) -> Option<Self> {
-        window.xdg_toplevel()?;
-        window.set_client_inset(band);
-        Some(Self { window: Arc::downgrade(window) })
+        Self::attach_weak(Arc::downgrade(window), band)
+    }
+
+    /// [`attach`](Self::attach) for a window held weakly, as eframe hands one over
+    /// (`ViewportHooks::window_attached`). `None` also when the window has already closed.
+    pub fn attach_weak(window: Weak<Window>, band: u32) -> Option<Self> {
+        let open = window.upgrade()?;
+        open.xdg_toplevel()?;
+        open.set_client_inset(band);
+        Some(Self { window })
     }
 
     /// Changes the band's width (a theme with another shadow).
@@ -44,13 +52,18 @@ impl FrameShadow {
         }
     }
 
+    /// Whether the window is still open: a closed window's shadow can be forgotten.
+    pub fn is_open(&self) -> bool {
+        self.window.strong_count() > 0
+    }
+
     /// The band in effect, in points of `ctx` (0 while maximized, fullscreen or tiled).
     pub fn band(&self, ctx: &Context) -> f32 {
         let logical = self.window.upgrade().map_or(0, |window| window.client_inset());
         logical as f32 / ctx.zoom_factor().max(f32::EPSILON)
     }
 
-    /// Before each frame, from eframe's `App::raw_input_hook`: lays the UI out inside the band.
+    /// Before each of the window's passes, with its raw input: lays the UI out inside the band.
     pub fn input(&self, ctx: &Context, raw: &mut RawInput) {
         let band = self.band(ctx);
         if let Some(screen) = raw.screen_rect.as_mut() {
@@ -58,39 +71,44 @@ impl FrameShadow {
         }
     }
 
-    /// Each root pass, before the app's UI: has the renderer round the window's corners to `radius` and draw `shadow`
+    /// Each of the window's passes, before the app's UI: has the renderer round the window's corners to `radius` and draw `shadow`
     /// behind it, paints `fill` (the app's background, opaque) under the whole UI, so the app looks as it does without
     /// a band, and `edge` (the window's outline) over it, so the edge shows on a dark desktop; and starts a resize when
     /// the band is pressed.
     pub fn paint(&self, ctx: &Context, shadow: Shadow, radius: CornerRadius, fill: Color32, edge: Option<Stroke>) {
-        let band = self.band(ctx);
-        let content = ctx.content_rect();
-        // A maximized or tiled window fills its space to the corners, with no shadow.
-        set_window_frame(ctx, (band > 0.0).then_some(WindowFrame { rect: content, corner_radius: radius, shadow }));
-        if band <= 0.0 {
-            return;
-        }
-        let surface = content.expand(band);
-        // Under the app's panels: added to the background layer before them.
-        Painter::new(ctx.clone(), LayerId::background(), content).rect_filled(content, radius, fill.to_opaque());
-        // The outline goes over the UI, whose panels reach the window's edge: in a layer above the app's own.
-        if let Some(edge) = edge {
-            let over = Painter::new(ctx.clone(), LayerId::new(Order::Foreground, Id::unique("craft_window_frame_edge")), surface);
-            over.rect_stroke(content, radius, edge, StrokeKind::Inside);
-        }
-
-        let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
-        let Some(direction) = band_edge(pos, content, band) else { return };
-        ctx.set_cursor_icon(cursor(direction));
-        if ctx.input(|i| i.pointer.primary_pressed()) {
-            ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
-        }
+        paint_frame(ctx, self.band(ctx), shadow, radius, fill, edge);
     }
 }
 
-/// Hands the renderer `frame` (`ViewportCommand::WindowFrame`) when it changes.
+/// [`FrameShadow::paint`] for a window whose band is `band` points wide, in the pass of that window.
+fn paint_frame(ctx: &Context, band: f32, shadow: Shadow, radius: CornerRadius, fill: Color32, edge: Option<Stroke>) {
+    let content = ctx.content_rect();
+    // A maximized or tiled window fills its space to the corners, with no shadow.
+    set_window_frame(ctx, (band > 0.0).then_some(WindowFrame { rect: content, corner_radius: radius, shadow }));
+    if band <= 0.0 {
+        return;
+    }
+    let surface = content.expand(band);
+    // Under the app's panels: added to the background layer before them.
+    Painter::new(ctx.clone(), LayerId::background(), content).rect_filled(content, radius, fill.to_opaque());
+    // The outline goes over the UI, whose panels reach the window's edge: in a layer above the app's own.
+    if let Some(edge) = edge {
+        let over = Painter::new(ctx.clone(), LayerId::new(Order::Foreground, Id::unique("craft_window_frame_edge")), surface);
+        over.rect_stroke(content, radius, edge, StrokeKind::Inside);
+    }
+
+    let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+    let Some(direction) = band_edge(pos, content, band) else { return };
+    ctx.set_cursor_icon(cursor(direction));
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
+    }
+}
+
+/// Hands the renderer of the window in this pass `frame` (`ViewportCommand::WindowFrame`) when it changes. Each window
+/// keeps the frame it was last given, so one window's frame never hides another's change.
 fn set_window_frame(ctx: &Context, frame: Option<WindowFrame>) {
-    let id = Id::unique("craft_window_frame");
+    let id = Id::unique("craft_window_frame").with(ctx.viewport_id());
     let last = ctx.data(|data| data.get_temp::<Option<WindowFrame>>(id));
     if last != Some(frame) {
         ctx.data_mut(|data| data.insert_temp(id, frame));
@@ -162,10 +180,10 @@ fn cursor(direction: ResizeDirection) -> CursorIcon {
 
 #[cfg(test)]
 mod tests {
-    use super::{band_edge, band_for, content_rect};
+    use super::{band_edge, band_for, content_rect, paint_frame};
     use egui::epaint::Shadow;
     use egui::viewport::ResizeDirection::*;
-    use egui::{Color32, Rect, pos2, vec2};
+    use egui::{Color32, Context, CornerRadius, RawInput, Rect, ViewportCommand, ViewportId, WindowFrame, pos2, vec2};
 
     const BAND: f32 = 12.0;
 
@@ -209,5 +227,37 @@ mod tests {
         assert_eq!(band_edge(pos2(content.right() - 5.0, content.top() - 4.0), content, BAND), Some(NorthEast));
         assert_eq!(band_edge(content.right_bottom() + vec2(4.0, 4.0), content, BAND), Some(SouthEast));
         assert_eq!(band_edge(pos2(content.left() - 4.0, content.bottom() - 5.0), content, BAND), Some(SouthWest));
+    }
+
+    /// One pass of the window `viewport` with a band `band` points wide: the frames its renderer was handed.
+    fn frames_sent(ctx: &Context, viewport: ViewportId, band: f32) -> Vec<Option<WindowFrame>> {
+        let mut raw = RawInput { viewport_id: viewport, screen_rect: Some(surface()), ..Default::default() };
+        raw.viewports.insert(viewport, egui::ViewportInfo::default());
+        let shadow = Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::BLACK };
+        let output = ctx.run_ui(raw, |ui| paint_frame(ui.ctx(), band, shadow, CornerRadius::same(8), Color32::WHITE, None));
+        let frames = output
+            .viewport_output
+            .get(&viewport)
+            .map(|out| {
+                out.commands
+                    .iter()
+                    .filter_map(|command| if let ViewportCommand::WindowFrame(frame) = command { Some(*frame) } else { None })
+                    .collect()
+            })
+            .unwrap_or_default();
+        output.drop_without_applying_deltas();
+        frames
+    }
+
+    #[test]
+    fn each_window_keeps_its_own_frame() {
+        let ctx = Context::default();
+        let other = ViewportId::from_hash_of("document");
+        assert_eq!(frames_sent(&ctx, ViewportId::ROOT, BAND).len(), 1, "the first pass hands the root window its frame");
+        let maximized = frames_sent(&ctx, other, 0.0);
+        assert_eq!(maximized, vec![None], "a maximized window is handed no frame: square, no shadow");
+        // The other window's frame doesn't replace the root's: the root's next pass has nothing new to hand over.
+        assert!(frames_sent(&ctx, ViewportId::ROOT, BAND).is_empty(), "the root window keeps its frame");
+        assert!(frames_sent(&ctx, other, 0.0).is_empty(), "and the other window keeps its own");
     }
 }

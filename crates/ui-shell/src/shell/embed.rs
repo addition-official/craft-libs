@@ -68,8 +68,8 @@ pub fn logic(ctx: &Context, close_requested: impl FnOnce() -> CloseDecision) {
 
 /// Each pass of the root window, from eframe's `App::ui`, before the app's UI: hands the runtime the root's native
 /// window (`window`, eframe's `Frame`) where the runtime drives it (Windows), fits the root window to its monitor
-/// once the monitor is known, and paints the window's shadow where [`attach_frame_shadow`] gave it one. Native only:
-/// in the browser the page owns the canvas's size and there is no native window.
+/// once the monitor is known. Native only: in the browser the page owns the canvas's size and there is no native
+/// window.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn before_ui(ctx: &Context, window: &impl raw_window_handle::HasWindowHandle) {
     // A windowless root has no native window to route or fit.
@@ -81,69 +81,114 @@ pub fn before_ui(ctx: &Context, window: &impl raw_window_handle::HasWindowHandle
     #[cfg(not(windows))]
     let _ = window;
     fit_once(ctx);
-    #[cfg(all(feature = "frame-shadow", any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
-    frame_shadow::paint(ctx);
 }
 
 #[cfg(all(feature = "frame-shadow", any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
-pub use frame_shadow::{attach_frame_shadow, frame_shadow_input};
+pub use frame_shadow::{attach_frame_shadow, attach_window_shadow};
 
-/// The theme's window shadow around a root window whose title bar the app draws, on Wayland (`craft_window::shadow`).
+/// The theme's window shadow around each window whose title bar the app draws, on Wayland (`craft_window::shadow`).
+/// Every window keeps its own; a plugin lays each window's UI out inside its band and paints its frame, in that
+/// window's own passes.
 #[cfg(all(feature = "frame-shadow", any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
 mod frame_shadow {
     use craft_window::shadow::{FrameShadow, band_for};
-    use egui::{Context, Id, RawInput, Shadow};
-    use std::sync::Arc;
+    use egui::{Context, Id, RawInput, Shadow, Ui, ViewportId};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Weak};
 
-    /// The root window's shadow, and the band it was last given.
+    /// A window's shadow, and the band it was last given.
     #[derive(Clone)]
     struct Attached {
         frame: FrameShadow,
         band: u32,
     }
 
+    /// The shadows, by the window each is around.
+    #[derive(Clone, Default)]
+    struct Shadows(HashMap<ViewportId, Attached>);
+
     fn id() -> Id {
-        Id::unique("craft_ui_shell_frame_shadow")
+        Id::unique("craft_ui_shell_frame_shadows")
     }
 
-    fn attached(ctx: &Context) -> Option<Attached> {
-        ctx.data(|data| data.get_temp::<Attached>(id()))
+    fn attached(ctx: &Context, viewport: ViewportId) -> Option<Attached> {
+        ctx.data(|data| data.get_temp::<Shadows>(id()).and_then(|shadows| shadows.0.get(&viewport).cloned()))
     }
 
-    /// The theme's shadow for the root window: a floating window's, as the running root theme gives it.
+    fn update(ctx: &Context, change: impl FnOnce(&mut HashMap<ViewportId, Attached>)) {
+        ctx.data_mut(|data| change(&mut data.get_temp_mut_or_default::<Shadows>(id()).0));
+    }
+
+    /// The theme's shadow for a window: a floating window's, as the running root theme gives it.
     fn theme_shadow(ctx: &Context) -> Shadow {
         crate::style::app_window_surface(ctx).shadow.unwrap_or(Shadow::NONE)
     }
 
     /// Once, when the app is created and its root window has no system frame (`Frame::Integrated`): asks for a band
     /// around `window` (eframe's `CreationContext::winit_window`) that holds the theme's window shadow. Returns whether
-    /// the window has one: only a Wayland window does. The root window must be transparent
-    /// (`craft_window::shadow::transparent`) and the app's clear colour fully transparent; each frame the app hands
-    /// its raw input to [`frame_shadow_input`], and [`before_ui`](super::before_ui) has the shadow drawn.
+    /// the window has one: only a Wayland window does. See [`attach_window_shadow`], which this is for the root window.
     pub fn attach_frame_shadow(ctx: &Context, window: &Arc<winit::window::Window>) -> bool {
+        attach_window_shadow(ctx, ViewportId::ROOT, Arc::downgrade(window))
+    }
+
+    /// Once for each window that has no system frame, when it is created (eframe's `ViewportHooks::window_attached`
+    /// hands over `viewport` and its `window`): asks for a band around the window that holds the
+    /// theme's window shadow. Returns whether the window has one: only a Wayland window does. The window must be
+    /// transparent (`craft_window::shadow::transparent`) and the app's clear colour fully transparent. From then on,
+    /// each of the window's passes lays its UI out inside the band and draws the shadow, rounded corners and edge;
+    /// once the window closes, its shadow is forgotten.
+    pub fn attach_window_shadow(ctx: &Context, viewport: ViewportId, window: Weak<winit::window::Window>) -> bool {
         let band = band_for(&theme_shadow(ctx));
-        let Some(frame) = FrameShadow::attach(window, band) else { return false };
-        ctx.data_mut(|data| data.insert_temp(id(), Attached { frame, band }));
+        let Some(frame) = FrameShadow::attach_weak(window, band) else { return false };
+        let first = ctx.data(|data| data.get_temp::<Shadows>(id()).is_none());
+        update(ctx, |shadows| {
+            shadows.insert(viewport, Attached { frame, band });
+        });
+        if first {
+            ctx.add_plugin(Plugin);
+        }
         true
     }
 
-    /// Before each frame, from eframe's `App::raw_input_hook`: lays the UI out inside the shadow's band.
-    pub fn frame_shadow_input(ctx: &Context, raw: &mut RawInput) {
-        if let Some(attached) = attached(ctx) {
-            attached.frame.input(ctx, raw);
+    /// Lays each window's UI out inside its band, and paints its frame.
+    struct Plugin;
+
+    impl egui::Plugin for Plugin {
+        fn debug_name(&self) -> &'static str {
+            "craft_ui_shell_frame_shadow"
+        }
+
+        fn input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
+            if let Some(attached) = attached(ctx, raw.viewport_id) {
+                attached.frame.input(ctx, raw);
+            }
+        }
+
+        fn on_begin_pass(&mut self, ui: &mut Ui) {
+            paint(ui.ctx());
         }
     }
 
-    /// Has the renderer draw the theme's shadow behind the window and round its corners to the theme's window radius,
-    /// paints the window's edge over the app's UI, and follows a theme whose shadow needs another band.
-    pub(super) fn paint(ctx: &Context) {
-        let Some(attached) = attached(ctx) else { return };
+    /// In a window's pass: has the renderer draw the theme's shadow behind the window and round its corners to the
+    /// theme's window radius, paints the window's edge over the app's UI, and follows a theme whose shadow needs
+    /// another band. A closed window's shadow is forgotten.
+    fn paint(ctx: &Context) {
+        let viewport = ctx.viewport_id();
+        let Some(attached) = attached(ctx, viewport) else { return };
+        if !attached.frame.is_open() {
+            update(ctx, |shadows| {
+                shadows.remove(&viewport);
+            });
+            return;
+        }
         let style = crate::style::app_window_surface(ctx);
         let shadow = style.shadow.unwrap_or(Shadow::NONE);
         let band = band_for(&shadow);
         if band != attached.band {
             attached.frame.set_band(band);
-            ctx.data_mut(|data| data.insert_temp(id(), Attached { band, ..attached.clone() }));
+            update(ctx, |shadows| {
+                shadows.insert(viewport, Attached { band, ..attached.clone() });
+            });
         }
         let edge = match style.edge {
             crate::style::SurfaceEdge::Border(stroke) => Some(stroke),

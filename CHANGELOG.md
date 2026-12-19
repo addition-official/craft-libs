@@ -4,6 +4,15 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-window, craft-ui: a shadow and rounded corners around app-drawn windows on Wayland
+
+- New `craft_window::shadow` (feature `shadow`): on Wayland, a window whose title bar the app draws gets the theme's
+  window shadow, rounded corners and outline, as a window the compositor decorates has them. Each window keeps its
+  own: `craft_ui::embed::attach_frame_shadow` turns it on for the root window, `embed::attach_window_shadow` for any
+  other window (an app with a window per document), and a closed window's shadow is forgotten. Maximized, tiled and
+  fullscreen windows stay square without a shadow. X11 and other systems are unchanged. Feature `ui-frame-shadow` on
+  `craft`, `frame-shadow` on `craft-ui` and `craft-ui-shell`.
+
 ### craft-ui-canvas: a raster display that samples without filtering
 
 - New `RasterDisplay::unfiltered`, off by default, so existing displays are unchanged. With it on, a source picture's
