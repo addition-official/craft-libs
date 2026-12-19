@@ -928,8 +928,9 @@ struct ColumnWork<P> {
     width: Option<f32>,
     /// The size the user gave an iconic column's open flyout.
     flyout: Option<FlyoutResize<P>>,
-    /// The column's inner edge was let go well past the column's least width, or clicked ([`Pass::edge_snap`]).
-    closed_by_edge: bool,
+    /// The column's inner edge was let go well past the column's least width, or clicked: what the edge was shown to
+    /// do this pass ([`Pass::edge_snap`]), which its hint announced.
+    closed_by_edge: Option<EdgeSnap>,
 }
 
 /// The parts of one pass with the host's panels and what they reported.
@@ -2749,7 +2750,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 resized: Vec::new(),
                 width,
                 flyout: output.flyout,
-                closed_by_edge: false,
+                closed_by_edge: None,
             }
         } else {
             if !in_window && scene.rail_beside(column) {
@@ -2773,7 +2774,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                     resized: Vec::new(),
                     width: None,
                     flyout: None,
-                    closed_by_edge: false,
+                    closed_by_edge: None,
                 };
                 self.column_work(column, work);
                 if let (Some(width), Some(first)) = (output.width, column.groups.first().and_then(|group| group.panels.first())) {
@@ -2812,7 +2813,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 resized: output.resized,
                 width,
                 flyout: None,
-                closed_by_edge: output.closed_by_edge,
+                closed_by_edge: output.closed_by_edge.then_some(edge_snap),
             }
         };
         self.column_work(column, work);
@@ -2830,12 +2831,10 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             let action = self.arrow(column, first, iconic);
             self.report.actions.extend(action);
         }
-        if work.closed_by_edge {
-            match self.edge_snap(column) {
-                EdgeSnap::Collapse => self.report.actions.push(Action::set_iconic(first.clone(), true)),
-                EdgeSnap::Close => self.report.actions.extend(column.panels().map(|panel| Action::close(panel.clone()))),
-                _ => {}
-            }
+        match work.closed_by_edge {
+            Some(EdgeSnap::Collapse) => self.report.actions.push(Action::set_iconic(first.clone(), true)),
+            Some(EdgeSnap::Close) => self.report.actions.extend(column.panels().map(|panel| Action::close(panel.clone()))),
+            _ => {}
         }
         if let Some(item) = work.picked {
             self.pick(first, item);
@@ -3152,7 +3151,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                     resized: Vec::new(),
                     width: Some(width),
                     flyout: None,
-                    closed_by_edge: false,
+                    closed_by_edge: None,
                 };
                 self.column_work(&window.column, work);
             }
