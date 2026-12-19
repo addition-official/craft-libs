@@ -244,13 +244,21 @@ fn a_group_by_its_bar_and_a_window_by_its_title_row_lift_and_follow_the_pointer(
     let mut bed = bed(with_window(), live());
     let base = bed.base();
     let bar = bed.source(|kind| *kind == SourceKind::GroupBar(6));
+    let (docked_body, _) = bed.body(6).expect("the group shows its panel");
     let to = on_canvas(&bed) + Vec2::new(0.0, 120.0);
     bed.drag(bar.center(), to);
     let (lifted, layer) = bed.body(6).expect("the lifted group shows its panel");
     assert_ne!(layer, base, "the group lifts above the docked tree");
     let (upper, _) = bed.body(5).expect("the other group shows");
     assert!(upper.height() > 200.0, "the column closes up under the group that stays: {upper:?}");
-    assert!(lifted.top() >= to.y - bar.height() - 40.0, "the group shows by the pointer: {lifted:?} {to:?}");
+    // The lifted group is far shorter than it was docked: the pointer stays as far below its top as the press was
+    // below the docked group's, on its header above the body, rather than at the same share of a height it no longer
+    // has.
+    let Some(DropMark::Shown(window)) = drag::mark(bed.fixture.ctx()) else { panic!("the lifted group marks where it shows") };
+    assert!(window.height() < docked_body.height(), "the lifted group is shorter than it was docked: {docked_body:?} {window:?}");
+    let pressed_below = bar.center().y - bar.top();
+    assert!((to.y - window.top() - pressed_below).abs() <= SLACK, "the press keeps its place: {pressed_below} below the top, {window:?} {to:?}");
+    assert!(to.y < lifted.top(), "the pointer stays on the header, above the body: {lifted:?} {to:?}");
     bed.escape();
     assert_eq!(bed.layout(), with_window(), "Escape leaves the layout as it was");
 

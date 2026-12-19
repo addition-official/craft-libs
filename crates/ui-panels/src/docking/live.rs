@@ -28,6 +28,9 @@ pub struct Running<P> {
     pub strip: Option<Vec2>,
     /// The drag moves a floating window by its title row ([`DockDrag::title_row`]).
     pub title_row: bool,
+    /// Where the press that started the drag was, while the button is held: the point grabbed. The pointer has
+    /// often travelled far from it by the first pass that sees the drag.
+    pub pressed: Option<Pos2>,
 }
 
 /// The tab or group drag that started in the dock area `dock` and runs now, over `layout`: `None` for a drag that
@@ -36,11 +39,13 @@ pub fn running<P: Clone + Eq + Hash + Send + Sync + 'static>(ctx: &Context, dock
     let ours = |started: Option<super::drop::Arrangement>| started.is_some_and(|started| started.dock == dock);
     if let Some((drag, at)) = drag::dragging::<GroupDrag<P>>(ctx).filter(|(drag, _)| ours(drag.started)) {
         let unit = drag.unit(layout)?;
-        return Some(Running { unit, at, source: drag.source, strip: drag.strip, title_row: drag.title_row });
+        let pressed = ctx.input(|input| input.pointer.press_origin());
+        return Some(Running { unit, at, source: drag.source, strip: drag.strip, title_row: drag.title_row, pressed });
     }
     let (drag, at) = drag::dragging::<PanelDrag>(ctx).filter(|(drag, _)| ours(drag.started))?;
     let unit = drag.unit(layout)?;
-    Some(Running { unit, at, source: drag.source, strip: None, title_row: false })
+    let pressed = ctx.input(|input| input.pointer.press_origin());
+    Some(Running { unit, at, source: drag.source, strip: None, title_row: false, pressed })
 }
 
 /// What a dock area shows for a running live drag, and so what a release makes.
