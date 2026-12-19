@@ -374,7 +374,7 @@ impl<P: Clone + Eq + Hash + Send + 'static> DockDropTarget<'_, P> {
                 LiveShown::Lifted { rect, .. } => *rect,
                 _ => DockTargets::<P>::room(self.ctx, self.dock).unwrap_or(Rect::NOTHING),
             };
-            return Some(DockDropped { action, mark: DropMark::Shown(mark), beside: None });
+            return Some(DockDropped { action, mark: DropMark::Shown(mark) });
         }
         let window = matches!(unit, DragUnit::Window(_));
         if drag::drop_modifiers(self.ctx).cmd {

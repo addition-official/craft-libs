@@ -499,6 +499,13 @@ pub(crate) fn active_of(ctx: &Context, payload: TypeId) -> Option<Arc<dyn Any + 
     also.into_iter().find(|also| Any::type_id(&**also) == payload)
 }
 
+/// The typed payload of the running drag with the session pointer, which is right across windows and for OS drags,
+/// where egui's pointer is not. A tracked input (`Input::Drag`), as [`active`] is.
+pub fn dragging<P: Send + Sync + 'static>(ctx: &Context) -> Option<(Arc<P>, Pos2)> {
+    let (payload, at) = dragging_of(ctx, TypeId::of::<P>())?;
+    Some((payload.downcast::<P>().ok()?, at))
+}
+
 /// How many sessions have started on this context: the count a host records to end its own session later with
 /// [`end_detached`].
 pub fn started(ctx: &Context) -> u64 {
@@ -1182,6 +1189,17 @@ pub(crate) fn ended<P: Clone + 'static>(ctx: &Context, source: Id) -> Option<Dra
         let ended = board.ended.as_ref().filter(|ended| ended.source == source && ended.frame + 1 == frame)?;
         let payload = ended.values.iter().find_map(|value| value.downcast_ref::<P>().cloned())?;
         Some((ended.op, ended.at, payload, ended.refused.clone()))
+    })
+}
+
+/// Whether the drag that carried a payload of type `P` ended at a release no target took in the previous frame.
+pub fn ended_untaken<P: Clone + 'static>(ctx: &Context) -> bool {
+    crate::runtime::replay::note_input(ctx, crate::runtime::inputs::Input::Drag);
+    let frame = pass::root_frame_nr(ctx);
+    board(ctx, |board| {
+        board.ended.as_ref().filter(|ended| ended.frame + 1 == frame && ended.op.is_none()).is_some_and(|ended| {
+            ended.values.iter().any(|value| value.downcast_ref::<P>().is_some())
+        })
     })
 }
 

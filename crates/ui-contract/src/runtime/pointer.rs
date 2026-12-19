@@ -1906,3 +1906,13 @@ pub(crate) fn root_bounds(ctx: &Context, root: Id) -> Option<(ViewportId, Layer,
         Some((viewport, layer, screen))
     })
 }
+
+/// Lets the pointer through `layers` until their hosts show them again: egui's hit test and the runtime's resolution
+/// of what lies under a point skip them, as through a moving window.
+pub fn pass_through(ctx: &Context, layers: &[egui::LayerId]) {
+    for layer in layers {
+        if let Some(state) = egui::AreaState::load(ctx, layer.id).filter(|state| state.interactable) {
+            ctx.memory_mut(|memory| memory.areas_mut().set_state(*layer, egui::AreaState { interactable: false, ..state }));
+        }
+    }
+}
