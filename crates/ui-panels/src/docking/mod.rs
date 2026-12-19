@@ -10,6 +10,7 @@ mod drop;
 mod event;
 pub mod frame;
 pub(crate) mod group;
+pub mod live;
 
 pub(crate) mod floating;
 mod panels;

@@ -6,6 +6,7 @@
 //! windows, and returns the mark the ghost paints. Every drag of a group, a window or a column starts through
 //! [`start_group_drag`], or [`start_icon_drag`] out of a collapsed column.
 
+use super::live::LiveShown;
 use super::{DockSpot, DockTargets, FloatSpace, GroupDrag, PanelDrag, PanelKey, Placing, WindowColumn, placed_rect};
 use crate::contract::{Component, Cx, DropMark, DropOperation, DropTarget, Pointer as _};
 use crate::runtime::drag::{self, DragPreview};
@@ -181,16 +182,20 @@ fn action_for<P: Clone + Eq + Hash>(
     unit: &DragUnit<P>,
     permissions: &dyn Fn(&P) -> Permissions,
 ) -> Option<(Action<P>, Layout<P>)> {
-    let action = spot_action(layout, spot, unit, permissions)?;
+    let action = spot_action(layout, spot, unit, permissions, false)?;
     let after = applied(layout, &action, permissions)?;
     Some((action, after))
 }
 
-fn spot_action<P: Clone + Eq + Hash>(
+/// The action a drop of `unit` on `spot` makes, before the model checks it. A tab insertion's index counts every tab of
+/// the group, or with `lifted` only the tabs that stay: a live drag's spots are laid out without the unit
+/// ([`live`](super::live)).
+pub(crate) fn spot_action<P: Clone + Eq + Hash>(
     layout: &Layout<P>,
     spot: &DockSpot<P>,
     unit: &DragUnit<P>,
     permissions: &dyn Fn(&P) -> Permissions,
+    lifted: bool,
 ) -> Option<Action<P>> {
     if !permissions(unit.lead()).movable {
         return None;
@@ -200,7 +205,11 @@ fn spot_action<P: Clone + Eq + Hash>(
     match spot {
         DockSpot::Tab { anchor, index } => {
             let destination = outside(layout, anchor, &moved)?;
-            let before = members(layout, anchor).into_iter().skip(*index).find(|panel| !moved.contains(panel));
+            let before = if lifted {
+                members(layout, anchor).into_iter().filter(|panel| !moved.contains(panel)).nth(*index)
+            } else {
+                members(layout, anchor).into_iter().skip(*index).find(|panel| !moved.contains(panel))
+            };
             place(destination, DockPlacement::tab(before))
         }
         DockSpot::Group { anchor, side } => {
@@ -329,12 +338,27 @@ pub struct DockDropTarget<'a, P> {
     pub title_bar_docks: bool,
     /// How the dock lays out its panels, for the region a drop gives them. Without it every mark is the spot's.
     pub placing: Option<Placing<'a, P>>,
+    /// What the dock area showed for a live drag in the pass before ([`DockConfig::live_drag`](super::DockConfig::live_drag)):
+    /// a release makes the drop shown ([`LiveShown::drop`]), with a mark that paints nothing, as the unit shows where
+    /// it lands. `None` for a drag the area does not show live: the target resolves the spot under the pointer.
+    pub live: Option<&'a LiveShown<P>>,
 }
 
 impl<'a, P> DockDropTarget<'a, P> {
     /// The target of `dock` over `layout`: it docks on spots and floats nothing until `space` is set.
     pub fn new(ctx: &'a Context, dock: Id, layout: &'a Layout<P>, permissions: &'a dyn Fn(&P) -> Permissions) -> Self {
-        DockDropTarget { ctx, dock, layout, permissions, rtl: false, space: None, float_on_empty: false, title_bar_docks: true, placing: None }
+        DockDropTarget {
+            ctx,
+            dock,
+            layout,
+            permissions,
+            rtl: false,
+            space: None,
+            float_on_empty: false,
+            title_bar_docks: true,
+            placing: None,
+            live: None,
+        }
     }
 }
 
@@ -344,6 +368,14 @@ impl<P: Clone + Eq + Hash + Send + 'static> DockDropTarget<'_, P> {
             return None;
         }
         let unit = drag.unit(self.layout)?;
+        if let Some(live) = self.live {
+            let action = live.drop(self.dock)?;
+            let mark = match live {
+                LiveShown::Lifted { rect, .. } => *rect,
+                _ => DockTargets::<P>::room(self.ctx, self.dock).unwrap_or(Rect::NOTHING),
+            };
+            return Some(DockDropped { action, mark: DropMark::Shown(mark), beside: None });
+        }
         let window = matches!(unit, DragUnit::Window(_));
         if drag::drop_modifiers(self.ctx).cmd {
             return if window { None } else { self.float(&unit, at, drag.source(), drag.strip(), drag.press()) };
@@ -421,7 +453,7 @@ impl<P: Clone + Eq + Hash + Send + 'static> DockDropTarget<'_, P> {
 
 /// Whether `spot` lies on a group that `unit` moves panels out of: a release there that docks nowhere leaves the unit
 /// where it is.
-fn on_unit<P: Clone + Eq + Hash>(layout: &Layout<P>, spot: &DockSpot<P>, unit: &DragUnit<P>) -> bool {
+pub(crate) fn on_unit<P: Clone + Eq + Hash>(layout: &Layout<P>, spot: &DockSpot<P>, unit: &DragUnit<P>) -> bool {
     let moved = moving_panels(layout, unit);
     let touches = |anchor: &P| members(layout, anchor).iter().any(|panel| moved.contains(panel));
     match spot {

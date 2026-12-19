@@ -39,6 +39,14 @@ pub struct Opening {
     pub scale: Option<f32>,
 }
 
+impl Opening {
+    /// A window shown in the app window at `rect`, which opens no OS window: a live drag's lifted unit
+    /// ([`live`](super::live)).
+    pub fn in_app(rect: Rect) -> Self {
+        Opening { rect, spec: None, waits: false, room: None, scale: None }
+    }
+}
+
 /// Whether the groups of panels with `specs` open OS windows: the dock's `config` turns them on, the platform opens
 /// them over the dock's window this pass (the rule the group's mount falls back to a layer by) and reports where they
 /// are, and every panel allows it.
