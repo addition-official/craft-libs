@@ -1,0 +1,497 @@
+//! Live dragging (`DockConfig::live_drag`): the dragged unit moves itself, the layout closes up where it was, and over a
+//! spot the dock shows the layout the drop makes, which a release then makes exactly.
+
+use super::Numbered;
+use craft_behavior::Axis;
+use craft_behavior::MotionMode;
+use craft_behavior::dock::{Column, DockEdge, Floating, Group, Layout, Node, Permissions, SplitSize, Workspace};
+use craft_ui::contract::{Bind, BodyCx, Tracked};
+use craft_ui::docking::{DockConfig, DockPanels, PanelSpec, PanelSpecs, SourceKind};
+use craft_ui::patterns::dock::DockArea;
+use craft_ui::runtime::drag::{self, DropMark};
+use craft_ui::runtime::frame::take_output;
+use craft_ui::testing::pointer::{moved, press, release};
+use craft_ui::testing::{Fixture, trial};
+use egui::{Event, Key, LayerId, Modifiers, Pos2, Rect, Ui, Vec2};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+const ROOM: Vec2 = Vec2::new(1000.0, 640.0);
+/// The canvas of the test layouts, which takes no drop.
+pub(crate) const CANVAS: usize = 9;
+const SLACK: f32 = 1.0;
+
+/// Panels named by number; [`CANVAS`] is a canvas.
+#[derive(craft_ui::contract::PlainData)]
+pub(crate) struct Specs;
+
+impl PanelSpecs<usize> for Specs {
+    fn spec(&self, panel: &usize) -> PanelSpec {
+        let spec = Numbered.spec(panel);
+        if *panel == CANVAS { spec.canvas() } else { spec }
+    }
+
+    fn permissions(&self, panel: &usize) -> Permissions {
+        if *panel == CANVAS { Permissions::PROTECTED } else { Permissions::ALL }
+    }
+}
+
+/// Where each panel's body showed in the last pass: its rect and layer.
+type Bodies = Rc<RefCell<Vec<(usize, Rect, LayerId)>>>;
+/// The gesture sources the area reported in the last pass.
+type Sources = Rc<RefCell<Vec<(SourceKind<usize>, Rect)>>>;
+/// The layout a release would make, as the area reported it in the last pass.
+type Previewed = Rc<RefCell<Option<Layout<usize>>>>;
+
+struct Panels {
+    bodies: Bodies,
+}
+
+impl DockPanels<usize> for Panels {
+    fn body(&mut self, panel: &usize, ui: &mut Ui, _: &mut BodyCx<'_>) {
+        self.bodies.borrow_mut().push((*panel, ui.max_rect(), ui.layer_id()));
+    }
+}
+
+pub(crate) struct Bed {
+    pub(crate) fixture: Fixture,
+    pub(crate) workspace: Rc<RefCell<Arc<Workspace<usize>>>>,
+    bodies: Bodies,
+    sources: Sources,
+    previewed: Previewed,
+}
+
+/// `[1, 2]` beside `[3]`, under `[4]`.
+pub(crate) fn tree() -> Layout<usize> {
+    let row = Node::split(Axis::X, SplitSize::Ratio(0.5), Node::tabs(vec![1, 2], 0), Node::tabs(vec![3], 0));
+    Layout::new(Some(Node::split(Axis::Y, SplitSize::Ratio(0.3), Node::tabs(vec![4], 0), row)), Vec::new())
+}
+
+/// The canvas with a dock on its end side: one column of `[5]` over `[6, 7]`.
+pub(crate) fn docked() -> Layout<usize> {
+    let column = Column::new(vec![Group::new(vec![5], 0), Group::new(vec![6, 7], 0)]);
+    let root = Node::split(Axis::X, SplitSize::Ratio(0.7), Node::tabs(vec![CANVAS], 0), Node::dock(DockEdge::End, vec![column]));
+    Layout::new(Some(root), Vec::new())
+}
+
+/// The canvas with a dock of `[5]` on its start side and none on its end side.
+pub(crate) fn start_dock() -> Layout<usize> {
+    let column = Column::new(vec![Group::new(vec![5], 0), Group::new(vec![6], 0)]);
+    let root = Node::split(Axis::X, SplitSize::Ratio(0.3), Node::dock(DockEdge::Start, vec![column]), Node::tabs(vec![CANVAS], 0));
+    Layout::new(Some(root), Vec::new())
+}
+
+/// [`docked`] with a floating window of `[8]` over the canvas.
+pub(crate) fn with_window() -> Layout<usize> {
+    let mut layout = docked();
+    layout.floating.push(Floating::single(40, vec![8], 0, Rect::from_min_size(Pos2::new(120.0, 160.0), Vec2::new(240.0, 200.0))));
+    layout
+}
+
+pub(crate) fn bed(layout: Layout<usize>, config: DockConfig) -> Bed {
+    bed_in(layout, config, MotionMode::Full)
+}
+
+pub(crate) fn bed_in(layout: Layout<usize>, config: DockConfig, motion: MotionMode) -> Bed {
+    let workspace = Rc::new(RefCell::new(Arc::new(Workspace::new(layout))));
+    let bodies: Bodies = Rc::default();
+    let sources: Sources = Rc::default();
+    let previewed: Previewed = Rc::default();
+    let (held, seen, reported, specs) = (Rc::clone(&workspace), Rc::clone(&bodies), Rc::clone(&sources), Tracked::new(Specs));
+    let shows = Rc::clone(&previewed);
+    let mut fixture = Fixture::new(move |ui| {
+        seen.borrow_mut().clear();
+        let mut workspace = held.borrow().clone();
+        let mut panels = Panels { bodies: Rc::clone(&seen) };
+        let output = DockArea::new("Dock", Bind::bound(&mut workspace), &specs, &mut panels, config.clone()).show(ui);
+        *reported.borrow_mut() = output.sources.iter().map(|source| (source.kind.clone(), source.rect)).collect();
+        *shows.borrow_mut() = output.previewed;
+        *held.borrow_mut() = workspace;
+    });
+    fixture.room(ROOM).motion(motion).settle();
+    Bed { fixture, workspace, bodies, sources, previewed }
+}
+
+pub(crate) fn live() -> DockConfig {
+    DockConfig::default().live_drag(true)
+}
+
+impl Bed {
+    pub(crate) fn layout(&self) -> Layout<usize> {
+        self.workspace.borrow().layout().clone()
+    }
+
+    /// Where the body of `panel` showed in the last pass, with its layer; `None` where it did not show.
+    pub(crate) fn body(&self, panel: usize) -> Option<(Rect, LayerId)> {
+        self.bodies.borrow().iter().rev().find(|(shown, _, _)| *shown == panel).map(|(_, rect, layer)| (*rect, *layer))
+    }
+
+    /// The places the body of `panel` showed at in the last pass, each once.
+    pub(crate) fn places(&self, panel: usize) -> Vec<(Rect, LayerId)> {
+        let mut places: Vec<(Rect, LayerId)> = Vec::new();
+        for (shown, rect, layer) in self.bodies.borrow().iter() {
+            if *shown == panel && !places.contains(&(*rect, *layer)) {
+                places.push((*rect, *layer));
+            }
+        }
+        places
+    }
+
+    /// The rect of the first source the area reported that `kind` picks.
+    pub(crate) fn source(&self, kind: impl Fn(&SourceKind<usize>) -> bool) -> Rect {
+        self.sources.borrow().iter().find(|(source, _)| kind(source)).map(|(_, rect)| *rect).expect("the area reports the source")
+    }
+
+    /// The layout a release in the last pass would have made; `None` without a live drag.
+    pub(crate) fn previewed(&self) -> Option<Layout<usize>> {
+        self.previewed.borrow().clone()
+    }
+
+    /// Every body the last pass drew: its panel, rect and layer's order.
+    pub(crate) fn drawn(&self) -> Vec<(usize, Rect, egui::Order)> {
+        self.bodies.borrow().iter().map(|(panel, rect, layer)| (*panel, *rect, layer.order)).collect()
+    }
+
+    /// The rects of the sources the area reported that `kind` picks.
+    pub(crate) fn sources_where(&self, kind: impl Fn(&SourceKind<usize>) -> bool) -> Vec<Rect> {
+        self.sources.borrow().iter().filter(|(source, _)| kind(source)).map(|(_, rect)| *rect).collect()
+    }
+
+    pub(crate) fn tab(&self, panel: usize) -> Rect {
+        self.source(|kind| *kind == SourceKind::Tab(panel))
+    }
+
+    /// Presses at `from` and moves the held pointer to `to` in steps, then runs two frames more there.
+    pub(crate) fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.fixture.frame(vec![moved(from)]);
+        self.fixture.frame(vec![press(from)]);
+        self.move_to(from, to);
+    }
+
+    /// Moves the held pointer from `from` to `to` in steps, then runs two frames more there.
+    pub(crate) fn move_to(&mut self, from: Pos2, to: Pos2) {
+        for step in 1..=6 {
+            self.fixture.frame(vec![moved(from + (to - from) * (step as f32 / 6.0))]);
+        }
+        self.fixture.frame(Vec::new());
+        self.fixture.frame(Vec::new());
+    }
+
+    /// Lets the motion run out.
+    pub(crate) fn rest(&mut self) {
+        for _ in 0..4 {
+            self.fixture.advance(0.25);
+            self.fixture.frame(Vec::new());
+        }
+    }
+
+    pub(crate) fn release(&mut self, at: Pos2) {
+        self.fixture.frame(vec![release(at)]);
+        self.fixture.settle();
+    }
+
+    pub(crate) fn escape(&mut self) {
+        self.fixture.frame(vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        self.fixture.settle();
+    }
+
+    /// The layer the docked tree shows on: where the canvas's body shows.
+    pub(crate) fn base(&self) -> LayerId {
+        self.body(CANVAS).or_else(|| self.body(1)).expect("the docked tree shows").1
+    }
+}
+
+fn near(a: Rect, b: Rect) -> bool {
+    (a.min - b.min).length() <= SLACK && (a.max - b.max).length() <= SLACK
+}
+
+/// A point on the canvas, clear of every band, where no spot takes a drop.
+fn on_canvas(bed: &Bed) -> Pos2 {
+    bed.body(CANVAS).expect("the canvas shows").0.center()
+}
+
+/// 1. The dragged unit lifts out with its contents, above the docked tree, and follows the pointer keeping the point
+/// grabbed under it. 2. The layout closes up where it was.
+#[trial]
+fn a_dragged_tab_lifts_follows_the_pointer_and_the_column_closes_up() {
+    let mut bed = bed(docked(), live());
+    let base = bed.base();
+    let (lower, _) = bed.body(6).expect("the lower group shows");
+    let grab = bed.tab(5).center();
+    let to = on_canvas(&bed);
+    bed.drag(grab, to);
+    let places = bed.places(5);
+    assert_eq!(places.len(), 1, "the lifted panel's body shows in one place: {places:?}");
+    let (lifted, layer) = places[0];
+    assert_ne!(layer, base, "the lifted panel shows above the docked tree");
+    assert!(lifted.contains(to) || lifted.top() > to.y - 60.0, "the lifted panel shows by the pointer: {lifted:?}, {to:?}");
+    let (grown, _) = bed.body(6).expect("the lower group shows");
+    assert!(grown.height() > lower.height() + 10.0, "the lower group takes the room the lifted panel left: {lower:?} -> {grown:?}");
+    assert!(matches!(drag::mark(bed.fixture.ctx()), Some(DropMark::Shown(_))), "no ghost marks the drop");
+
+    let by = Vec2::new(-60.0, 40.0);
+    bed.move_to(to, to + by);
+    let (followed, _) = bed.body(5).expect("the lifted panel shows");
+    assert!(near(followed, lifted.translate(by)), "the lifted panel moves with the pointer: {lifted:?} -> {followed:?}");
+    bed.escape();
+    assert_eq!(bed.layout(), docked(), "Escape leaves the layout as it was");
+}
+
+/// A group dragged by its bar and a floating window dragged by its title row lift and follow the pointer alike.
+#[trial]
+fn a_group_by_its_bar_and_a_window_by_its_title_row_lift_and_follow_the_pointer() {
+    let mut bed = bed(with_window(), live());
+    let base = bed.base();
+    let bar = bed.source(|kind| *kind == SourceKind::GroupBar(6));
+    let to = on_canvas(&bed) + Vec2::new(0.0, 120.0);
+    bed.drag(bar.center(), to);
+    let (lifted, layer) = bed.body(6).expect("the lifted group shows its panel");
+    assert_ne!(layer, base, "the group lifts above the docked tree");
+    let (upper, _) = bed.body(5).expect("the other group shows");
+    assert!(upper.height() > 200.0, "the column closes up under the group that stays: {upper:?}");
+    assert!(lifted.top() >= to.y - bar.height() - 40.0, "the group shows by the pointer: {lifted:?} {to:?}");
+    bed.escape();
+    assert_eq!(bed.layout(), with_window(), "Escape leaves the layout as it was");
+
+    let grip = bed.source(|kind| *kind == SourceKind::WindowGrip(8));
+    let (before, _) = bed.body(8).expect("the window shows");
+    let from = Pos2::new(grip.left() + 30.0, grip.center().y);
+    let by = Vec2::new(90.0, 60.0);
+    bed.drag(from, from + by);
+    let places = bed.places(8);
+    assert_eq!(places.len(), 1, "the window's panel shows in one place: {places:?}");
+    assert!(near(places[0].0, before.translate(by)), "the window follows the pointer: {before:?} -> {:?}", places[0].0);
+    bed.escape();
+    assert_eq!(bed.layout(), with_window(), "Escape leaves the window where it was");
+}
+
+/// 3. Over a spot the dock shows the layout the drop makes: the panel takes its place and its neighbours make room,
+/// before any release. 5. The release makes exactly that layout.
+#[trial]
+fn over_a_spot_the_dock_shows_the_drop_and_the_release_makes_exactly_it() {
+    let mut bed = bed(docked(), live());
+    let base = bed.base();
+    let (lower, _) = bed.body(6).expect("the lower group shows");
+    let grab = bed.tab(5).center();
+    // The bottom side of the lower group.
+    let to = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
+    bed.drag(grab, to);
+    bed.rest();
+    let (previewed, layer) = bed.body(5).expect("the panel shows where it would land");
+    assert_eq!(layer, base, "the panel shows docked in its place");
+    let (shrunk, _) = bed.body(6).expect("the lower group shows");
+    assert!(previewed.top() >= shrunk.bottom() - SLACK, "the panel shows below the lower group: {shrunk:?}, {previewed:?}");
+    assert!(shrunk.height() < lower.height() + SLACK, "the lower group makes room for it: {lower:?} -> {shrunk:?}");
+    assert_eq!(bed.layout(), docked(), "nothing changes before the release");
+    let neighbours = bed.body(6).expect("the lower group shows").0;
+    bed.release(to);
+    let layout = bed.layout();
+    let column = layout.place(&5).and_then(|place| layout.column(&place)).expect("the panel docks in the column");
+    assert_eq!(column.groups.last().map(|group| group.panels.clone()), Some(vec![5]), "the panel docks below the lower group");
+    let (landed, _) = bed.body(5).expect("the panel shows");
+    assert!(near(landed, previewed), "the release lays the panel out where the preview showed it: {previewed:?} -> {landed:?}");
+    assert!(near(bed.body(6).expect("the lower group shows").0, neighbours), "the neighbours stay where the preview put them");
+}
+
+/// 3. Leaving the spot takes the preview back: the unit follows the pointer again.
+#[trial]
+fn leaving_the_spot_takes_the_preview_back_and_the_unit_follows_the_pointer_again() {
+    let mut bed = bed(docked(), live());
+    let base = bed.base();
+    let (lower, _) = bed.body(6).expect("the lower group shows");
+    let grab = bed.tab(5).center();
+    let spot = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
+    bed.drag(grab, spot);
+    bed.rest();
+    assert_eq!(bed.body(5).expect("the panel shows").1, base, "over the spot the panel shows docked");
+    let away = on_canvas(&bed);
+    bed.move_to(spot, away);
+    let (lifted, layer) = bed.body(5).expect("the panel shows");
+    assert_ne!(layer, base, "off the spot the panel is lifted again");
+    assert!(lifted.left() < lower.left(), "the lifted panel is by the pointer again: {lifted:?}");
+    bed.escape();
+    assert_eq!(bed.layout(), docked(), "Escape changes nothing");
+}
+
+/// 3. The unit eases into its place over a spot rather than jumping there; with reduced motion it is there at once.
+#[trial]
+fn the_unit_eases_into_its_place_and_is_there_at_once_with_reduced_motion() {
+    let ease = |motion: MotionMode| {
+        let mut bed = bed_in(docked(), live(), motion);
+        let base = bed.base();
+        let (lower, _) = bed.body(6).expect("the lower group shows");
+        let spot = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
+        let grab = bed.tab(5).center();
+        bed.drag(grab, spot);
+        let first = bed.body(5).expect("the panel shows");
+        bed.rest();
+        let rested = bed.body(5).expect("the panel shows");
+        bed.escape();
+        (first.1 == base, rested.1 == base, first.0, rested.0)
+    };
+    let (docked_at_once, docked_at_rest, first, rested) = ease(MotionMode::Full);
+    assert!(docked_at_rest, "the panel ends docked in its place");
+    assert!(!docked_at_once || near(first, rested), "a step before the motion ends, the panel is still on its way: {first:?} -> {rested:?}");
+    let (docked_at_once, _, _, _) = ease(MotionMode::Reduced);
+    assert!(docked_at_once, "with reduced motion the panel is in its place at once");
+}
+
+/// 4. An empty dock side catches the unit well before the window's edge, and shows the dock it opens.
+#[trial]
+fn an_empty_dock_side_catches_the_unit_well_before_the_edge() {
+    let mut bed = bed(start_dock(), live());
+    let base = bed.base();
+    let (canvas, _) = bed.body(CANVAS).expect("the canvas shows");
+    let grab = bed.tab(5).center();
+    // A third of a dock column in from the end edge, far beyond the standard band.
+    let at = Pos2::new(canvas.right() - 80.0, canvas.center().y);
+    bed.drag(grab, at);
+    bed.rest();
+    let (shown, layer) = bed.body(5).expect("the panel shows");
+    assert_eq!(layer, base, "the panel shows docked");
+    assert!(shown.left() > canvas.left() && shown.right() >= canvas.right() - SLACK, "the panel shows in a new dock on the end side: {shown:?}");
+    let (narrower, _) = bed.body(CANVAS).expect("the canvas shows");
+    assert!(narrower.right() < shown.left() + SLACK, "the canvas makes room for the new dock: {narrower:?}");
+    bed.release(at);
+    assert!(bed.layout().dock_path(DockEdge::End).is_some(), "the release opens the dock it showed");
+}
+
+/// 5. A release where no spot takes the unit floats it where it showed.
+#[trial]
+fn a_release_off_every_spot_floats_the_unit_where_it_showed() {
+    let mut bed = bed(docked(), live());
+    let grab = bed.tab(5).center();
+    let to = on_canvas(&bed);
+    bed.drag(grab, to);
+    let (lifted, _) = bed.body(5).expect("the panel shows lifted");
+    bed.release(to);
+    let layout = bed.layout();
+    assert!(layout.floating.iter().any(|window| window.contains(&5)), "the panel floats");
+    let (floated, _) = bed.body(5).expect("the floated panel shows");
+    assert!(near(floated, lifted), "the panel floats where it showed lifted: {lifted:?} -> {floated:?}");
+}
+
+/// 6. Escape, the window losing focus, or a release over the place the unit came from, change nothing: the workspace is
+/// not even written.
+#[trial]
+fn escape_focus_loss_and_a_release_at_home_change_nothing() {
+    let leaves = |end: &dyn Fn(&mut Bed, Pos2)| {
+        let mut bed = bed(docked(), live());
+        let before = Arc::clone(&bed.workspace.borrow());
+        let (lower, _) = bed.body(6).expect("the lower group shows");
+        let grab = bed.tab(5).center();
+        let spot = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
+        bed.drag(grab, spot);
+        bed.rest();
+        let base = bed.base();
+        let previewing = bed.body(5).is_some_and(|(rect, layer)| layer == base && rect.top() > bed.body(6).map_or(0.0, |(six, _)| six.top()));
+        end(&mut bed, spot);
+        (previewing, Arc::ptr_eq(&before, &bed.workspace.borrow()), bed.layout() == docked())
+    };
+    let escape = leaves(&|bed, _| bed.escape());
+    assert_eq!(escape, (true, true, true), "Escape after a preview leaves the workspace as it was");
+    let blur = leaves(&|bed, _| {
+        bed.fixture.frame(vec![Event::WindowFocused(false)]);
+        bed.fixture.settle();
+    });
+    assert_eq!(blur, (true, true, true), "losing focus leaves the workspace as it was");
+    let home = leaves(&|bed, spot| {
+        // The top of the column, where the panel's group was.
+        let home = Pos2::new(spot.x, bed.body(6).map_or(spot.y, |(six, _)| six.top() + 20.0));
+        bed.move_to(spot, home);
+        bed.release(home);
+    });
+    assert!(home.2, "a release over the place the panel came from leaves it there");
+}
+
+/// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it
+/// changes nothing.
+#[trial]
+fn a_tab_reordered_in_its_own_strip_shows_the_order_and_keeps_it() {
+    let mut bed = bed(docked(), live());
+    let six = bed.tab(6);
+    let seven = bed.tab(7);
+    let past = Pos2::new(seven.right() + 4.0, seven.center().y);
+    bed.drag(six.center(), past);
+    bed.rest();
+    bed.release(past);
+    let layout = bed.layout();
+    let group = layout.place(&6).and_then(|place| layout.group(&place)).expect("the tab stays in its group").panels.clone();
+    assert_eq!(group, vec![7, 6], "the tab moved past its neighbour");
+}
+
+/// 7. Where a release would put the unit is said politely when that changes.
+#[trial]
+fn where_a_release_would_put_the_unit_is_said_when_it_changes() {
+    let mut bed = bed(docked(), live());
+    let (lower, _) = bed.body(6).expect("the lower group shows");
+    let grab = bed.tab(5).center();
+    let _ = take_output(bed.fixture.ctx());
+    let canvas = on_canvas(&bed);
+    bed.drag(grab, canvas);
+    let said = take_output(bed.fixture.ctx()).announcements;
+    assert!(said.iter().any(|said| said.contains("Panel 5") && said.contains("float")), "the float is said: {said:?}");
+    let spot = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
+    bed.move_to(canvas, spot);
+    let said = take_output(bed.fixture.ctx()).announcements;
+    assert!(said.iter().any(|said| said.contains("Panel 5") && said.contains("Panel 6")), "the dock beside the lower group is said: {said:?}");
+    bed.fixture.frame(vec![moved(spot)]);
+    let said = take_output(bed.fixture.ctx()).announcements;
+    assert!(said.is_empty(), "nothing more is said while the place stays: {said:?}");
+    bed.escape();
+}
+
+/// 8. Off by default: the panel stays where it is during the drag and a ghost marks the region.
+#[trial]
+fn without_live_drag_the_panel_stays_and_a_ghost_marks_the_drop() {
+    let mut bed = bed(docked(), DockConfig::default());
+    let base = bed.base();
+    let (upper, _) = bed.body(5).expect("the upper group shows");
+    let (lower, _) = bed.body(6).expect("the lower group shows");
+    let grab = bed.tab(5).center();
+    let spot = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
+    bed.drag(grab, spot);
+    assert_eq!(bed.body(5), Some((upper, base)), "the panel stays in its group while dragged");
+    assert!(matches!(drag::mark(bed.fixture.ctx()), Some(DropMark::Region { .. })), "a ghost marks the region");
+    bed.escape();
+}
+
+/// 5. A release outside the window, where no target takes the drop, floats the unit where it showed too.
+#[trial]
+fn a_release_outside_the_window_floats_the_unit_where_it_showed() {
+    let mut bed = bed(docked(), live());
+    let grab = bed.tab(5).center();
+    let to = Pos2::new(ROOM.x * 0.5, 30.0);
+    bed.drag(grab, to);
+    let out = Pos2::new(ROOM.x * 0.5, -1.0);
+    bed.move_to(to, out);
+    let (lifted, _) = bed.body(5).expect("the panel shows lifted");
+    bed.release(out);
+    let layout = bed.layout();
+    assert!(layout.floating.iter().any(|window| window.contains(&5)), "the panel floats: {layout:?}");
+    let (floated, _) = bed.body(5).expect("the floated panel shows");
+    assert!(near(floated, lifted), "the panel floats where it showed lifted: {lifted:?} -> {floated:?}");
+}
+
+/// From a spot that leaves the unit in place back to no spot, the unit is lifted out again: it shows in one place, under
+/// the pointer, and not also in the layout it came from. (Found by the chaos run: the layout shown at home was kept for
+/// the lifted unit.)
+#[trial]
+fn from_home_back_to_no_spot_the_unit_is_lifted_out_again() {
+    let mut bed = bed(docked(), live());
+    let base = bed.base();
+    let grab = bed.tab(5).center();
+    let canvas = on_canvas(&bed);
+    bed.drag(grab, canvas);
+    // Back over the place the panel came from: the top of the column, where its group was.
+    let home = grab + Vec2::new(0.0, 40.0);
+    bed.move_to(canvas, home);
+    bed.rest();
+    assert_eq!(bed.body(5).map(|(_, layer)| layer), Some(base), "over its own place the panel shows where it was");
+    bed.move_to(home, canvas);
+    let places = bed.places(5);
+    assert_eq!(places.len(), 1, "lifted again, the panel shows in one place: {places:?}");
+    assert_ne!(places[0].1, base, "lifted again, the panel shows above the docked tree");
+    bed.escape();
+}

@@ -2,6 +2,7 @@
 //! the parts of `docking`, takes the drops of tab and group drags, and applies their actions to the workspace.
 
 use super::hide::{self, PruneKey};
+use crate::contract::Animate as _;
 use crate::contract::Revision;
 use crate::contract::overlay::{Dismiss, Outside, PlacementChange, PlacementKind};
 use crate::contract::{
@@ -9,9 +10,11 @@ use crate::contract::{
     Outcome, Overlay, Pad, Pointer as _, Props as _, Role, Show as _, ShowContainer as _, SizeLimits, Sizing, Tracked, WindowKeys, WordSetCx as _,
 };
 use crate::docking::SplitFramesCx as _;
+use crate::docking::live::{self, LiveShown, LiveSpot};
 use crate::docking::stack::{StackSection, StackSections, section_heights};
+use crate::docking::targets::KeptTargets;
 use crate::docking::tree::FrameRules;
-use crate::docking::{Arrangement, CardInset, close_requests, cross_window, end_replaced_drags, float_drop, native, open_requests};
+use crate::docking::{Arrangement, CardInset, close_requests, cross_window, end_replaced_drags, float_drop, native, open_requests, placed_rect};
 use crate::docking::{
     ColumnArrow, ColumnBar, DividerKind, DockColumn, DockCommandNames, DockCommandWords, DockCommands, DockConfig, DockDropTarget, DockDropped,
     DockEvent, DockGroup, DockPanels, DockRoot, DockScene, DockSizes, DockSource, DockSpot, DockTargets, DockTo, DockWords, DragUnit, FloatSpace,
@@ -144,6 +147,10 @@ pub struct DockAreaOutput<P> {
     /// accessibility node. Nothing the area did not draw reports: a hidden panel, the groups of a column collapsed to
     /// icons, a minimized window's resize grips.
     pub sources: Vec<DockSource<P>>,
+    /// While a live drag runs (`DockConfig::live_drag`), the layout a release in this pass makes: the drop the area
+    /// shows, the unit floated where it shows lifted, or the workspace's own layout where a release leaves the unit in
+    /// place. `None` without a live drag.
+    pub previewed: Option<Layout<P>>,
     /// The area's response.
     pub response: Response,
 }
@@ -346,6 +353,8 @@ struct Drops<'a, P> {
     maximized: Option<&'a P>,
     rtl: bool,
     top_inset: f32,
+    /// What the area showed for a live drag in the pass before: what a release makes ([`DockDropTarget::live`]).
+    live: Option<Arc<LiveShown<P>>>,
 }
 
 impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
@@ -381,6 +390,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         target.float_on_empty = self.config.float_on_empty_drop;
         target.title_bar_docks = self.config.title_bar_docks;
         target.placing = Some(Placing::new(sizes, &spec, &protected).shown(prune.hide(), self.maximized));
+        target.live = self.live.as_deref();
         take(&target)
     }
 }
@@ -425,6 +435,10 @@ struct Report<P> {
     /// The docks that lie over the canvas in body-only mode, each with its frame: the tree lays them out and the area
     /// shows them after the views shown apart from the tree, so they show over the canvas.
     over: Vec<(DockEdge, Rect)>,
+    /// The drops of a live drag taken in this pass apart from the root's: on a floating window or a revealed dock, and
+    /// the float of a release outside the window that a tab strip's tear-off took, where the unit showed lifted. The
+    /// pass shows a layout that is not the workspace, so these are the only actions it makes.
+    live_drops: Vec<Action<P>>,
 }
 
 /// A group the area showed: its shown panel, its rect and, where it is a `DockGroup` (not a host's view), its id.
@@ -562,6 +576,11 @@ struct Scene<'s, P> {
     host_style: &'s HostStyle,
     /// [`AreaMemory::column_runs`] as the pass began.
     column_runs: u64,
+    /// The unit a live drag lifts, as the floating window shown under the pointer over everything else, in the area's
+    /// layer space; it takes no pointer and no drop.
+    lifted: Option<&'s Floating<P>>,
+    /// The panels whose bodies show in `lifted` while it eases into their place, so their docked groups show no body.
+    blank: &'s [P],
 }
 
 /// The spec of `panel` in `specs`, or `unnamed`.
@@ -945,6 +964,8 @@ struct Pass<'s, P> {
     apart_depth: usize,
     /// A revealed dock's host views stay in its layer, including views normally drawn apart.
     revealing_dock: bool,
+    /// The groups shown now are in a live drag's lifted window, which shows the panels [`Scene::blank`] holds.
+    lifting: bool,
 }
 
 impl<'a, P: Clone + Eq + Hash + Debug + Send + Sync + 'static> DockArea<'a, P> {
@@ -997,6 +1018,7 @@ impl<'a, P: Clone + Eq + Hash + Debug + Send + Sync + 'static> DockArea<'a, P> {
             maximized: maximized.as_ref(),
             rtl,
             top_inset,
+            live: if config.live_drag { live_shown::<P>(&ctx, id) } else { None },
         };
         let shows = Arrangement { dock: id, generation: current.generation() };
         end_replaced_drags::<P>(&ctx, shows);
@@ -1010,21 +1032,31 @@ impl<'a, P: Clone + Eq + Hash + Debug + Send + Sync + 'static> DockArea<'a, P> {
         .label(label.clone())
         .shows(shows);
         let mut passed = None;
+        let mut live_passed = None;
+        // A live drag released where no target took it (outside the window) makes what it showed, as a release over
+        // the area does.
+        let mut ended_drop = if config.live_drag { live_ended::<P>(&ctx, id, ui.layer_id()) } else { None };
         open_requests::<P>(&ctx);
         let shown = root.show(ui, |ui, body| {
             let Some(sizes) = body.style::<DockRoot<'_, DockDropped<P>>>().map(|style| area_sizes(*style.sizes(), &config)) else { return };
+            // A live drag shows the workspace as the drag would leave it, which the pass only shows.
+            let live = if config.live_drag && error.is_none() { drops.live_pass(&ctx, body, &current, sizes) } else { None };
+            let shown_workspace = live.as_ref().map_or(&current, |live| &live.workspace);
+            // While a unit is lifted, the band that opens a new dock reaches about half the width the dock opens to.
+            let sizes = if live.is_some() { live_sizes(sizes) } else { sizes };
+            let shown_key = live.as_ref().map_or(key, |live| ModelKey { workspace: live.workspace.revision(), ..key });
             let memory = body.memory::<AreaMemory<P>>();
             memory.window_floor = memory.window_floor.max(current.layout().window_floor());
             let input = Input {
                 id,
                 ctx: &ctx,
-                current: &current,
+                current: shown_workspace,
                 config: &config,
                 specs: &model.specs,
                 unnamed: &model.unnamed,
                 keys: &model.keys,
                 hide,
-                model: key,
+                model: shown_key,
                 maximized: maximized.as_ref(),
                 auto_collapse,
                 continue_move: continue_move.as_ref().map(|(panel, grab)| (panel, *grab)),
@@ -1037,12 +1069,15 @@ impl<'a, P: Clone + Eq + Hash + Debug + Send + Sync + 'static> DockArea<'a, P> {
                 edge_reveal_bounds,
                 top_inset,
                 host_style: &host_style,
+                live: live.as_ref(),
             };
             let mut result = show_area(ui, body, &input, &drops, rights, &mut *panels, flyout.as_mut());
+            live_passed = live;
             for edit in &result.edit {
                 workspace.reborrow().write(body, edit);
             }
-            if let Some(action) = dropped.take() {
+            let ended = ended_drop.take();
+            if let Some(action) = dropped.take().or(ended) {
                 // A drop that moves a native window moves its OS window too: the window records the place the drop marked.
                 let placed = match &action {
                     Action::MoveFloating { panel, rect, .. } => {
@@ -1070,6 +1105,9 @@ impl<'a, P: Clone + Eq + Hash + Debug + Send + Sync + 'static> DockArea<'a, P> {
             }
             passed = Some(result);
         });
+        if let Some(live) = &live_passed {
+            keep_live_targets(&ctx, id, live);
+        }
         let requested = close_requests::<P>(&ctx);
         let Passed { geometry, actions, events, focused, pressed, picked, edit, space, columns, windows, files, window_events, sources } = passed
             .unwrap_or_else(|| Passed {
@@ -1110,6 +1148,7 @@ impl<'a, P: Clone + Eq + Hash + Debug + Send + Sync + 'static> DockArea<'a, P> {
             window_events,
             sources,
             response: shown.output.response,
+            previewed: live_passed.map(|live| live.previewed),
         }
     }
 }
@@ -1177,6 +1216,8 @@ struct Input<'i, P> {
     edge_reveal_bounds: [Option<Rect>; 2],
     top_inset: f32,
     host_style: &'i HostStyle,
+    /// What a live drag shows in this pass.
+    live: Option<&'i LivePass<P>>,
 }
 
 /// `bounds` without its top `inset` points, never past its bottom.
@@ -1230,6 +1271,7 @@ fn show_area<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(
         edge_reveal_bounds,
         top_inset,
         host_style,
+        live,
     } = *input;
     let shell = body.shell();
     let mut memory = body.memory::<AreaMemory<P>>().clone();
@@ -1264,6 +1306,8 @@ fn show_area<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(
         rail_footer,
         host_style,
         column_runs: memory.column_runs,
+        lifted: live.and_then(|live| live.window.as_ref()),
+        blank: live.map_or(&[], |live| live.blank.as_slice()),
     };
     let open = open_of(&mut flyout, body, &memory);
     let host: RefCell<&mut dyn DockPanels<P>> = RefCell::new(panels);
@@ -1288,10 +1332,12 @@ fn show_area<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(
             split: EditEvents::new(),
             column_ran: false,
             over: Vec::new(),
+            live_drops: Vec::new(),
         },
         dock: id,
         apart_depth: crate::runtime::open_depth(ctx),
         revealing_dock: false,
+        lifting: false,
     };
 
     let key = GeometryKey { view: scene.view, sizes, config };
@@ -1368,6 +1414,7 @@ fn show_area<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(
     };
     let started = memory.moving.as_ref().map(|moving| moving.before.layout());
     let moved = if prune.floating { pass.windows(ui, body, &open, started) } else { None };
+    pass.lifted_window(ui, body, &open);
     let mut report = pass.report;
     if report.column_ran {
         memory.column_runs = memory.column_runs.wrapping_add(1);
@@ -1435,6 +1482,15 @@ fn show_area<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(
         memory.focused = focused.clone();
     }
     *body.memory::<AreaMemory<P>>() = memory;
+    if live.is_some() {
+        // The pass showed a live drag's layout, not the workspace's: what it measured and reported of it changes nothing.
+        // Only the drops its targets took do.
+        geometry.clear();
+        report.events.clear();
+        report.actions = std::mem::take(&mut report.live_drops);
+        edit = EditEvents::new();
+    }
+    report.actions.append(&mut report.live_drops);
     Passed {
         geometry,
         actions: report.actions,
@@ -1450,6 +1506,306 @@ fn show_area<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(
         window_events: report.window_events,
         sources: report.sources,
     }
+}
+
+/// How far into the docked area a new dock's band reaches during a live drag, as a share of the width an expanded dock
+/// column opens to (`DockSizes::column`).
+const NEW_DOCK_REACH: f32 = 0.5;
+
+/// The sizes a dock area lays out with while a live drag runs: the band along a start or end edge with no dock reaches
+/// [`NEW_DOCK_REACH`] of a column's width, so an empty side catches the unit well before the window's edge.
+fn live_sizes(mut sizes: DockSizes) -> DockSizes {
+    sizes.new_dock_band = sizes.new_dock_band.max(sizes.column * NEW_DOCK_REACH);
+    sizes
+}
+
+/// The session slot of the live drag of the dock area `dock` ([`DockConfig::live_drag`]).
+fn live_slot(dock: Id) -> Id {
+    dock.with("live drag")
+}
+
+/// The registry the groups of the floating window `window` of the dock area `dock` register their spots in.
+fn window_dock(dock: Id, window: u64) -> Id {
+    dock.with(("floating", window))
+}
+
+/// The name of the motion of a live drag's lifted unit.
+const LIVE_EASE: &str = "live drag";
+
+/// A workspace a live drag showed, with the revision of the workspace it was made from and the drop it shows (`None`
+/// for the unit lifted).
+type KeptWorkspace<P> = (Revision, Option<Action<P>>, Arc<Workspace<P>>);
+
+/// A live drag the area shows, kept across the drag's passes ([`DockConfig::live_drag`]).
+#[derive(Clone)]
+struct LiveDrag<P> {
+    /// The drag session it shows, by the count `drag::started` gave when it began.
+    session: u64,
+    unit: DragUnit<P>,
+    /// The point grabbed, as a share of the unit's size across from its top-left corner.
+    grab: Vec2,
+    /// What the area showed in the last pass: what a release makes.
+    shown: Arc<LiveShown<P>>,
+    /// The registries of the last pass that showed the unit lifted, with the area's rect then. While the area shows
+    /// a drop's layout, drops resolve by them, so the spots stay where the layout without the unit has them.
+    kept: Option<(Arc<KeptTargets<P>>, Rect)>,
+    /// The workspace last shown, with the revision of the workspace it was made from and the drop it shows (`None`
+    /// for the unit lifted), so a pass that shows the same keeps what the area derived from it.
+    workspace: Option<KeptWorkspace<P>>,
+    /// What was last announced.
+    said: Option<String>,
+}
+
+/// What a pass of a live drag shows.
+struct LivePass<P> {
+    /// The workspace the area shows instead of its own, with rects as the layout keeps them.
+    workspace: Arc<Workspace<P>>,
+    /// The unit as a floating window over everything, in the area's layer space: under the pointer while lifted, and
+    /// easing into its place over a spot.
+    window: Option<Floating<P>>,
+    /// The panels `window` shows, whose docked groups show no body.
+    blank: Vec<P>,
+    /// The pass shows the unit lifted: the spots it registers are the ones drops resolve by.
+    lifted: bool,
+    /// The registries of the area and its floating windows, which a lifted pass keeps and another pass restores.
+    docks: Vec<Id>,
+    /// The registry of the lifted window, which takes no drop.
+    lifted_dock: Option<Id>,
+    /// The area's rect.
+    room: Rect,
+    /// The layout a release in this pass makes, as the workspace keeps it ([`DockAreaOutput::previewed`]).
+    previewed: Layout<P>,
+}
+
+impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
+    /// What the area shows in this pass of a live drag of a unit that started in it, and what a release makes; `None`
+    /// without such a drag, which forgets the last one. The drag of a unit that may not move, one out of a collapsed
+    /// column's icons, or one in an OS window shows its ghost as without `live_drag`.
+    fn live_pass(&self, ctx: &Context, body: &mut BodyCx<'_>, current: &Arc<Workspace<P>>, sizes: DockSizes) -> Option<LivePass<P>> {
+        let slot = live_slot(self.dock);
+        // A window in an OS window of its own moves with the OS, which the app window cannot show it under.
+        let in_os_window =
+            |unit: &DragUnit<P>| current.layout().floating.iter().any(|window| window.contains(unit.lead()) && window.native.is_some());
+        let running = live::running::<P>(ctx, self.dock, current.layout())
+            .filter(|running| running.strip.is_none() && (self.permissions)(running.unit.lead()).movable && !in_os_window(&running.unit));
+        let Some(running) = running else {
+            crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| *live = None);
+            return None;
+        };
+        let session = drag::started(ctx);
+        let last = crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| live.take())
+            .filter(|live| live.session == session && live.unit == running.unit);
+        let shell = body.shell();
+        let bounds = inset_top(shell.as_ref().map_or(body.rect, ShellCx::float_bounds), self.top_inset);
+        let space = float_space(ctx, bounds, &sizes, self.config, self.specs);
+        let real = std::borrow::Cow::Borrowed(current.layout());
+        let spec = |panel: &P| spec_in(self.specs, self.unnamed, panel).clone();
+        let protected = |panel: &P| (self.permissions)(panel).is_protected();
+        let prune = hide::Prune::new(self.layout, self.hide, shell.as_ref(), self.config.overlay_edge_reveals);
+        let placing = Placing::new(sizes, &spec, &protected).shown(prune.hide(), self.maximized);
+        let unit = &running.unit;
+        let moving = live::moving(&real, unit);
+        let window_of = |layout: &Layout<P>| layout.floating.iter().find(|window| window.contains(unit.lead())).map(|window| window.rect);
+        // Where the unit is in the real layout: where it was grabbed, and where it goes back to.
+        let home = match unit {
+            DragUnit::Window(_) => window_of(&real),
+            _ => DockTargets::<P>::room(ctx, self.dock).and_then(|room| placed_rect(&real, &moving, room, &placing, self.rtl)),
+        };
+        let size = match unit {
+            DragUnit::Window(_) => window_of(&real).map_or(space.default_size, |rect| rect.size()),
+            _ => space.size_of(unit, running.source),
+        }
+        .min(space.area.size());
+        let grab = match &last {
+            Some(last) => last.grab,
+            None => {
+                // The middle of the title row, as a float lands, where the unit's rect is not known.
+                let title = Vec2::new(0.5, (space.chrome * 0.5 / size.y.max(1.0)).min(1.0));
+                home.filter(|rect| rect.is_positive())
+                    .map_or(title, |rect| ((running.at - rect.min) / rect.size()).clamp(Vec2::ZERO, Vec2::splat(1.0)))
+            }
+        };
+        // The pass that sees the release shows what the pass before showed, which the release makes: the pointer of a
+        // release can lie elsewhere than the last move, outside the window among others.
+        let released = !crate::runtime::pointer::frame(ctx).buttons.contains(craft_behavior::Buttons::PRIMARY);
+        let held_rect = last.as_ref().filter(|_| released).and_then(|last| match last.shown.as_ref() {
+            LiveShown::Lifted { rect, .. } => Some(*rect),
+            _ => None,
+        });
+        let rect = held_rect.unwrap_or_else(|| live::lifted_rect(running.at, grab, size, space.area));
+        let (lifted_layout, window) = live::lift(&real, unit, rect, None)?;
+        let revealed = [revealed_dock_registry(self.dock, DockEdge::Start), revealed_dock_registry(self.dock, DockEdge::End)];
+        let window_docks: Vec<Id> = lifted_layout.floating.iter().map(|window| window_dock(self.dock, window.id)).chain(revealed).collect();
+        // The spot under the pointer, by the registries of the layout without the unit, once a pass has shown it.
+        let resolves = !released
+            && last.as_ref().and_then(|last| last.kept.as_ref()).is_some_and(|(_, room)| *room == body.rect)
+            && !drag::drop_modifiers(ctx).cmd
+            && !(running.title_row && !self.config.title_bar_docks);
+        let spot = resolves
+            .then(|| {
+                let dock = match DockTargets::<P>::dock_at(ctx, &window_docks, running.at) {
+                    Some(dock) => dock,
+                    // A layer of something else (a popup, another window) lies over the area there.
+                    None if crate::contract::overlay::layer_above_background_at(ctx, running.at).is_some() => return None,
+                    None => self.dock,
+                };
+                let (spot, _) = DockTargets::<P>::resolve(ctx, dock, running.at)?;
+                let shown = live::spot_shown(&real, &spot, unit, self.permissions)?;
+                Some((dock, spot, shown))
+            })
+            .flatten();
+        let shown = match (last.as_ref().filter(|_| released), spot) {
+            (Some(last), _) => LiveShown::clone(&last.shown),
+            (None, Some((dock, spot, LiveSpot::Docked { action, after, .. }))) => LiveShown::docked(dock, spot, action, *after),
+            (None, Some((_, _, LiveSpot::Home))) => LiveShown::Home,
+            _ => LiveShown::lifted(rect, None, live::lifted_drop(&real, unit, (rect, None), self.config.float_on_empty_drop, self.permissions)),
+        };
+        let stored = |layout: &Layout<P>| {
+            let layout = layout.clone();
+            Arc::new(Workspace::from_parts(layout, current.hidden().to_vec(), current.floated().to_vec()))
+        };
+        let revision = current.revision();
+        let cached = |drop: Option<&Action<P>>| {
+            last.as_ref()
+                .and_then(|last| last.workspace.as_ref())
+                .filter(|(at, shows, _)| *at == revision && shows.as_ref() == drop)
+                .map(|(_, _, workspace)| Arc::clone(workspace))
+        };
+        // The unit eases from where it shows to `target`, the place it takes, over the motion of a move; it shows as a
+        // window until it is there.
+        let ease = |target: Option<Rect>| match target {
+            Some(target) => {
+                let eased: Rect = body.anim(LIVE_EASE, target, crate::runtime::motion::spec::MOVE);
+                (eased != target).then(|| {
+                    let mut easing = window.clone();
+                    easing.rect = eased;
+                    easing
+                })
+            }
+            None => {
+                body.jump(LIVE_EASE, rect);
+                None
+            }
+        };
+        // What the pass shows, and the workspace kept for a later pass that shows the same: the unit lifted (`None`) or
+        // a drop. The workspace's own, shown where a release leaves the unit in place, needs no keeping.
+        let (workspace, kept_workspace, window) = match &shown {
+            LiveShown::Docked { action, after, .. } => {
+                let target = DockTargets::<P>::room(ctx, self.dock).and_then(|room| placed_rect(after, &moving, room, &placing, self.rtl));
+                let target = match unit {
+                    DragUnit::Window(_) => target.or_else(|| window_of(after)),
+                    _ => target,
+                };
+                let workspace = cached(Some(action)).unwrap_or_else(|| stored(after));
+                (Arc::clone(&workspace), Some((revision, Some(action.clone()), workspace)), ease(target))
+            }
+            LiveShown::Home => (Arc::clone(current), last.as_ref().and_then(|last| last.workspace.clone()), ease(home)),
+            _ => {
+                body.jump(LIVE_EASE, rect);
+                let workspace = cached(None).unwrap_or_else(|| stored(&lifted_layout));
+                (Arc::clone(&workspace), Some((revision, None, workspace)), Some(window.clone()))
+            }
+        };
+        let lifted = matches!(shown, LiveShown::Lifted { .. });
+        let blank = if lifted || window.is_none() { Vec::new() } else { moving.clone() };
+        let said = self.announce(ctx, body, &shown, unit, last.as_ref().and_then(|last| last.said.clone()));
+        let lifted_dock = window.as_ref().map(|window| window_dock(self.dock, window.id));
+        let windows = [current.layout(), &lifted_layout, workspace.layout()];
+        let docks = std::iter::once(self.dock)
+            .chain(windows.iter().flat_map(|layout| layout.floating.iter().map(|window| window_dock(self.dock, window.id))))
+            .chain(revealed)
+            .collect();
+        let kept = last.as_ref().and_then(|last| last.kept.clone());
+        let previewed = match &shown {
+            LiveShown::Docked { .. } => workspace.layout().clone(),
+            LiveShown::Lifted { float: Some(float), .. } => {
+                let mut floated = current.layout().clone();
+                // The float the drop target delivers, with its rect as the layout keeps it.
+                let float = float.clone();
+                if floated.apply_with_permissions(float, self.permissions).is_err() {
+                    floated = current.layout().clone();
+                }
+                floated
+            }
+            _ => current.layout().clone(),
+        };
+        let live = LiveDrag { session, unit: running.unit.clone(), grab, shown: Arc::new(shown), kept, workspace: kept_workspace, said };
+        crate::runtime::memory::with_session(ctx, slot, |slot: &mut Option<LiveDrag<P>>| *slot = Some(live));
+        Some(LivePass { workspace, window, blank, lifted, docks, lifted_dock, room: body.rect, previewed })
+    }
+
+    /// Says politely where a release would put the unit, when that changed since `said`, the last thing said; returns
+    /// what was said last.
+    fn announce(&self, ctx: &Context, body: &BodyCx<'_>, shown: &LiveShown<P>, unit: &DragUnit<P>, said: Option<String>) -> Option<String> {
+        let words = body.words::<DockWords>();
+        let label = |panel: &P| body.env.resolve(&spec_in(self.specs, self.unnamed, panel).label).as_str().to_owned();
+        let name = label(unit.lead());
+        let name = name.as_str();
+        let text = match shown {
+            LiveShown::Docked { spot, .. } => match spot {
+                DockSpot::Tab { anchor, .. } => words.drag_to_tabs.fill(&[("name", name), ("target", label(anchor).as_str())]),
+                DockSpot::Group { anchor, side: DockSide::Center, .. } => {
+                    words.drag_to_tabs.fill(&[("name", name), ("target", label(anchor).as_str())])
+                }
+                DockSpot::Group { anchor, .. } | DockSpot::Seam { before: anchor, .. } => {
+                    words.drag_beside.fill(&[("name", name), ("target", label(anchor).as_str())])
+                }
+                DockSpot::Column { .. } => words.drag_to_column.fill(&[("name", name)]),
+                DockSpot::Edge(_) => words.drag_to_edge.fill(&[("name", name)]),
+                DockSpot::NewDock(_) => words.drag_to_new_dock.fill(&[("name", name)]),
+                _ => words.drag_home.fill(&[("name", name)]),
+            },
+            LiveShown::Lifted { float: Some(_), .. } => words.drag_to_float.fill(&[("name", name)]),
+            _ => words.drag_home.fill(&[("name", name)]),
+        };
+        if said.as_deref() == Some(text.as_str()) {
+            return said;
+        }
+        crate::runtime::access::announce(ctx, text.clone(), crate::runtime::access::Politeness::Polite);
+        Some(text)
+    }
+}
+
+/// Keeps the registries a lifted pass of a live drag made, or puts the kept ones back in a pass that shows a drop's
+/// layout, so drops resolve by the layout without the unit ([`LiveDrag::kept`]).
+fn keep_live_targets<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(ctx: &Context, dock: Id, pass: &LivePass<P>) {
+    let slot = live_slot(dock);
+    if pass.lifted {
+        let kept = DockTargets::<P>::keep(ctx, |id| Some(id) != pass.lifted_dock && pass.docks.contains(&id));
+        let kept = Some((Arc::new(kept), pass.room));
+        crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| {
+            if let Some(live) = live.as_mut() {
+                live.kept = kept;
+            }
+        });
+        return;
+    }
+    let kept = crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| live.as_ref().and_then(|live| live.kept.clone()));
+    if let Some((kept, _)) = kept {
+        let lifted = pass.lifted_dock;
+        DockTargets::<P>::restore(ctx, &kept, |id| Some(id) == lifted || pass.docks.contains(&id));
+    }
+}
+
+/// What a live drag of the area `dock` showed, when the drag ended in the frame before at a release that no target took
+/// (outside the window): the drop shown, or the unit floated where it showed lifted, in the area's layer space. `None`
+/// otherwise.
+fn live_ended<P: Clone + Send + Sync + 'static>(ctx: &Context, dock: Id, layer: egui::LayerId) -> Option<Action<P>> {
+    let _ = layer;
+    let untaken = drag::ended_untaken::<PanelDrag>(ctx) || drag::ended_untaken::<GroupDrag<P>>(ctx);
+    if !untaken {
+        return None;
+    }
+    live_shown::<P>(ctx, dock)?.shown_drop()
+}
+
+/// What a live drag of the area `dock` showed in the pass before, for the drop it makes: `None` without a live drag of
+/// the running drag session.
+fn live_shown<P: Clone + Send + Sync + 'static>(ctx: &Context, dock: Id) -> Option<Arc<LiveShown<P>>> {
+    let session = drag::started(ctx);
+    crate::runtime::memory::with_session(ctx, live_slot(dock), |live: &mut Option<LiveDrag<P>>| {
+        live.as_ref().filter(|live| live.session == session).map(|live| Arc::clone(&live.shown))
+    })
 }
 
 /// Registers the outer-edge bands and the new-dock bands as the dock's drop spots for the next pass, from the leaves
@@ -1913,6 +2269,8 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
         let apart = !self.revealing_dock && !look.in_window && !look.flyout && panels.borrow().group_view_apart(members, active);
         let slot = self.dock.with(("apart", PanelKey::of(anchor)));
         let apart_depth = self.apart_depth;
+        // A live drag's lifted window shows the panel while it eases into the place this group gives it.
+        let blank = !self.lifting && scene.blank.contains(shown);
         if apart && reports {
             self.report.apart.push(ApartGroup { panels: members.to_vec(), active, rect: view, slot });
         }
@@ -1926,6 +2284,8 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                         crate::runtime::focus::reserve_slot(ui.ctx(), slot);
                         crate::runtime::shown_apart(ui.ctx(), view, apart_depth);
                     }
+                    Some(view.height())
+                } else if blank {
                     Some(view.height())
                 } else {
                     in_room(ui, view, |ui| {
@@ -1946,7 +2306,9 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                             group
                                 .show_at(ui, rect, |ui, body| {
                                     pressed.set(pressed.get() || body.pressed_within(ui));
-                                    if into_body {
+                                    if blank {
+                                        // The lifted window of a live drag shows the body while it eases into its place.
+                                    } else if into_body {
                                         let ctx = ui.ctx().clone();
                                         crate::runtime::focus::request_first_in(&ctx, || panel_body(scene, panels, shown, ui, body));
                                     } else {
@@ -2063,7 +2425,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 None => Action::set_minimized(shown.clone(), !look.minimized),
             });
         }
-        self.report.actions.extend(torn);
+        self.take_torn(torn);
         None
     }
 
@@ -2077,13 +2439,19 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
         let scene = self.scene;
         let ApartGroup { panels, active, rect, slot } = group;
         let Some(shown) = panels.get(*active) else { return };
+        // The lifted window of a live drag shows the view while it eases into its place.
+        let blank = scene.blank.contains(shown);
         let (panels, active, rect) = (panels.as_slice(), *active, *rect);
         let ctx = ui.ctx().clone();
         crate::runtime::focus::fill_slot(&ctx, *slot, || {
             ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-                in_room(ui, rect, |ui| {
-                    scene.hosted(shown, HostPart::View, ui, |ui| self.panels.borrow_mut().group_view(panels, active, ui, GroupAt::Show(rect), body))
-                })
+                if !blank {
+                    in_room(ui, rect, |ui| {
+                        scene.hosted(shown, HostPart::View, ui, |ui| {
+                            self.panels.borrow_mut().group_view(panels, active, ui, GroupAt::Show(rect), body)
+                        })
+                    });
+                }
             });
         });
     }
@@ -2272,6 +2640,74 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
     }
 
     /// The root's target cannot see through the revealed layer, so take its spots on that layer.
+    /// A live drag's lifted unit ([`Scene::lifted`]): a floating window of the unit's column at its rect, in the app
+    /// window over every other window, which takes neither the pointer nor a drop and reports no source. Its groups show
+    /// the panels the docked groups leave blank ([`Scene::blank`]).
+    fn lifted_window(&mut self, ui: &mut Ui, body: &mut BodyCx<'_>, open: &Option<P>) {
+        let scene = self.scene;
+        let Some(window) = scene.lifted else { return };
+        let Some(anchor) = window.panels().next().cloned() else { return };
+        let ctx = ui.ctx().clone();
+        let spec_of = |panel: &P| scene.spec(panel).clone();
+        let specs: Vec<PanelSpec> = window.panels().map(|panel| scene.spec(panel).clone()).collect();
+        let active = window.groups().first().and_then(Group::active_panel).cloned().unwrap_or_else(|| anchor.clone());
+        let dock = window_dock(scene.dock, window.id);
+        let group_id = dock.with("window");
+        let ruled = !scene.config.floating_grip;
+        let (_, width, content) = self.window_opening(ui, body, window, &specs, (group_id, true), scene.sizes.window_chrome_ruled(false, ruled));
+        let edge = window.edge.unwrap_or_else(|| WindowColumn::nearer_edge(window.rect, scene.bounds, scene.rtl));
+        let shape = if window.column.iconic {
+            let size = Vec2::new(scene.sizes.width(&window.column, &spec_of), IconicSizes::of(&ctx).icons_height(&window.column));
+            WindowColumn::collapsed(edge, size, scene.sizes.iconic_bounds(&window.column, &spec_of))
+        } else if let Some(content) = content {
+            WindowColumn::fitted(edge, Vec2::new(width, content))
+        } else if let Some(strips) = scene.sizes.minimized_height(&window.column) {
+            WindowColumn::minimized(edge, strips)
+        } else {
+            WindowColumn::expanded(edge)
+        }
+        .arrow(self.arrow_of(&window.column));
+        let group = FloatingGroup::new(scene.spec(&active).label.clone(), window.rect)
+            .sized(Sizing::Fill)
+            .column(shape)
+            .grip(scene.config.floating_grip)
+            .rounded_body(scene.config.floating_rounded_body)
+            .id(group_id)
+            .bounds(scene.bounds)
+            .raise();
+        let (area_dock, drawn) = (std::mem::replace(&mut self.dock, dock), self.report.sources.len());
+        self.lifting = true;
+        let shown = group.show_group(ui, |ui, body| {
+            let at = ColumnAt { cell: body.rect, edge, bar: ColumnBar::Window, within: scene.bounds, open: open.clone(), card: None };
+            let name = Label::from(body.words::<DockWords>().panels.as_str().to_owned());
+            self.shown_column(ui, &name, &window.column, at, window.id);
+        });
+        self.dock = area_dock;
+        self.lifting = false;
+        self.report.sources.truncate(drawn);
+        // The pointer passes through it to the spots under it, as through a moving window.
+        crate::runtime::pointer::pass_through(&ctx, &[shown.output.response.layer_id]);
+    }
+
+    /// Adds the float of a tab torn off its strip by a release outside every target. A live drag's unit is not where
+    /// the strip puts it: the release makes what the drag showed.
+    fn take_torn(&mut self, torn: Option<Action<P>>) {
+        match self.drops.live.as_deref() {
+            Some(live) => self.report.live_drops.extend(torn.and_then(|_| live.shown_drop())),
+            None => self.report.actions.extend(torn),
+        }
+    }
+
+    /// Adds the action of a drop a target of the area took in this pass: one of the pass's actions, or for a live drag,
+    /// whose pass makes no other, one of its drops ([`Report::live_drops`]).
+    fn push_drop(&mut self, action: Action<P>) {
+        if self.drops.live.is_some() {
+            self.report.live_drops.push(action);
+        } else {
+            self.report.actions.push(action);
+        }
+    }
+
     fn take_revealed_drop(&mut self, ui: &Ui, edge: DockEdge, rect: Rect, shell: Option<&ShellCx>) {
         if crate::runtime::measure::active(ui.ctx()) {
             return;
@@ -2284,7 +2720,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             drag::zone_target::<GroupDrag<P>, _>(ui, owner, zone, target).or_else(|| drag::zone_target::<PanelDrag, _>(ui, owner, zone, target))
         });
         if let Some(dropped) = dropped {
-            self.report.actions.push(dropped.action);
+            self.push_drop(dropped.action);
             cross_window::accept_cross_window(ui.ctx());
         }
     }
@@ -2935,6 +3371,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             target.title_bar_docks = scene.config.title_bar_docks;
             // The scene's layout is the pruned view the windows show, so the placing hides nothing more.
             target.placing = Some(Placing::new(scene.sizes, &spec_of, &protected).window(window.id));
+            target.live = self.drops.live.as_deref();
             // The window is an instance of the group scope: its menu's command rows reach it, and run on its active
             // panel through the same path as a docked group's.
             let mut states = dock_states(&DockScene::new(scene.layout, scene.space, false, &policy).floated(scene.floated), &active);
@@ -2975,9 +3412,9 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 .grip(scene.config.floating_grip)
                 .rounded_body(scene.config.floating_rounded_body)
                 .window_of(anchor.clone())
-                .takes_drops(target, &dropped)
                 .command_scope(DockCommands::SCOPE)
                 .id(group_id);
+            group = group.takes_drops(target, &dropped);
             if let Some(scale) = scale {
                 group = group.scale(scale);
             }
@@ -3043,7 +3480,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             );
             if let Some(dropped) = dropped.into_inner() {
                 cross_window::accept_cross_window(&ctx);
-                self.report.actions.push(dropped.action);
+                self.push_drop(dropped.action);
             }
             // The height above the window's body at its scale: the title row, the rule under it unless the row is a
             // grip, and in the app window the band over it.

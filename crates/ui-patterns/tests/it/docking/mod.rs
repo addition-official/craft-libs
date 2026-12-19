@@ -19,6 +19,8 @@ pub(crate) mod split;
 pub(crate) mod drop;
 pub(crate) mod drop_preview;
 pub(crate) mod drop_session;
+pub(crate) mod live_chaos;
+pub(crate) mod live_drag;
 
 pub(crate) mod float_order;
 pub(crate) mod floating;
