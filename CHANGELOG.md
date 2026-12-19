@@ -4,6 +4,21 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-panels, craft-ui-patterns, craft-ui-contract: live dock dragging, off by default
+
+- New `DockConfig::live_drag` (off by default; `DockConfig::live_drag(true)` turns it on). A panel dragged by its tab, a
+  group by its bar, a column or a floating window by its title row lifts out of the layout and follows the pointer above
+  everything in a floating window's look, keeping the point grabbed under the pointer, and the layout closes up where it
+  was. Over a spot where a release docks it, `DockArea` shows the layout that drop makes and the unit eases into its
+  place; a release there makes exactly that drop, a release elsewhere floats it where it shows, and Escape or a lost
+  focus change nothing. An empty dock side catches the unit from half a dock column's width. Where a release would put
+  the unit is announced politely (new `DockWords::drag_to_tabs`, `drag_beside`, `drag_to_column`, `drag_to_edge`,
+  `drag_to_new_dock`, `drag_to_float`, `drag_home`). With it off, nothing changes.
+- New `docking::live` (`LiveShown`, `LiveSpot`, `running`, `lift`, `spot_shown`, `lifted_drop`, `lifted_rect`, `moving`)
+  and `DockDropTarget::live`: the model side of a live drag, which a host's own dock can use.
+- New `DockAreaOutput::previewed`: while a live drag runs, the layout a release in that pass makes.
+- New `DropMark::Shown`: a payload that shows where it lands itself; the ghost paints nothing for it.
+
 ### craft-ui-contract: a live room in a memoized view
 
 - `contract::LiveRoom` lets a memoized view leave a room in its flow for content that changes in nearly every pass,
