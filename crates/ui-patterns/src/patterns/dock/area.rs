@@ -1917,8 +1917,15 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
             None => {
                 // The middle of the title row, as a float lands, where the unit's rect is not known.
                 let title = Vec2::new(0.5, (space.chrome * 0.5 / size.y.max(1.0)).min(1.0));
-                home.filter(|rect| rect.is_positive())
-                    .map_or(title, |rect| ((running.at - rect.min) / rect.size()).clamp(Vec2::ZERO, Vec2::splat(1.0)))
+                // As far from the unit's top-left as it was pressed, in points, so the row grabbed stays under the
+                // pointer: a unit lifts at another size than it had docked, often far shorter than its column. A press
+                // lower than the lifted unit reaches takes the title row.
+                let pressed = running.pressed.unwrap_or(running.at);
+                home.filter(|rect| rect.is_positive()).map_or(title, |rect| {
+                    let share = (pressed - rect.min) / size.max(Vec2::splat(1.0));
+                    let y = if (0.0..=1.0).contains(&share.y) { share.y } else { title.y };
+                    Vec2::new(share.x.clamp(0.0, 1.0), y)
+                })
             }
         };
         // The pass that sees the release shows what the pass before showed, which the release makes: the pointer of a
