@@ -37,7 +37,7 @@ pub(crate) use paint::{auto_scroll_mark_look, min_thumb, scroll_bar_look, scroll
 pub use replacements::{DuplicateStyle, StyleReplacements};
 pub use span::Span;
 pub use state::StateSet;
-pub use surface::{BandFill, SurfaceEdge, SurfaceStyle};
+pub use surface::{BandFill, SurfaceEdge, SurfaceStyle, app_window_surface};
 pub use surround::SurroundLook;
 pub use tokens::UiTokens;
 pub(crate) use tokens::log_once;
