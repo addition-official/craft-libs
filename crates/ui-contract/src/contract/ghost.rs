@@ -502,6 +502,8 @@ fn paint_mark(painter: &egui::Painter, tokens: &UiTokens, mark: DropMark) {
     let segments: Vec<(Pos2, Pos2)> = match mark {
         DropMark::Line { from, to } => vec![(from, to)],
         DropMark::Into(rect) => outline(rect).collect(),
+        // The payload shows where it lands itself.
+        DropMark::Shown(_) => return,
         DropMark::Region { area, line } => {
             painter.rect_filled(area, CornerRadius::ZERO, look.color.gamma_multiply(craft_theme::Opacity::WASH));
             outline(area).chain(line.map(|[from, to]| (from, to))).collect()

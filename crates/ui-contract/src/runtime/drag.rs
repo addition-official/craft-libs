@@ -87,6 +87,9 @@ pub enum DropMark {
         /// Where in it the payload goes in, such as the tab position of a panel joining a group.
         line: Option<[Pos2; 2]>,
     },
+    /// The payload shows itself where it would land, such as a docked panel that a dock lays out live while it is
+    /// dragged: the rect it takes. The ghost paints nothing for it.
+    Shown(Rect),
 }
 
 crate::stays!(Arc<crate::style::UiTokens>, DropOperation, TargetReach);
@@ -104,6 +107,7 @@ impl crate::runtime::Shift for DropMark {
                 DropMark::Line { from: pos(*from, *to_from), to: pos(*end, *to_end) }
             }
             (DropMark::Into(target), DropMark::Into(to_target)) => DropMark::Into(rect(*target, *to_target)),
+            (DropMark::Shown(target), DropMark::Shown(to_target)) => DropMark::Shown(rect(*target, *to_target)),
             (DropMark::Region { area, line }, DropMark::Region { area: to_area, line: to_line }) => DropMark::Region {
                 area: rect(*area, *to_area),
                 line: match (line, to_line) {
@@ -138,6 +142,7 @@ impl DropMark {
         match self {
             DropMark::Line { from, to } => DropMark::Line { from: map(from), to: map(to) },
             DropMark::Into(target) => DropMark::Into(rect(target)),
+            DropMark::Shown(target) => DropMark::Shown(rect(target)),
             DropMark::Region { area, line } => DropMark::Region { area: rect(area), line: line.map(|line| line.map(&map)) },
         }
     }
@@ -1254,7 +1259,7 @@ fn report_mark_node(ui: &egui::Ui, owner: Id, layer: Layer, mark: DropMark, key:
     let mark = areas::layer_map(ctx, layer).map_or(mark, |map| mark.mapped(|point| map.to_screen(point)));
     let rect = match mark {
         DropMark::Line { from, to } => Rect::from_two_pos(from, to),
-        DropMark::Into(rect) | DropMark::Region { area: rect, .. } => rect,
+        DropMark::Into(rect) | DropMark::Region { area: rect, .. } | DropMark::Shown(rect) => rect,
     };
     let mut node = SubNode::new(MARK_NODE.at(crate::runtime::memory::key_salt(&key)), Role::GRAPHICS_OBJECT);
     let env = Env::of(ui);
