@@ -20,7 +20,7 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - New `DropMark::Shown`: a payload that shows where it lands itself; the ghost paints nothing for it.
 - A spot a live drag shows holds while the pointer stays within the new `DockSizes::spot_hold` (half the least grab
   size) of it, so a shaking hand on its edge does not swap layouts. New `DockTargets::resolve_zone` and
-  `DockTargets::zone_of` give the rect a spot takes the pointer in.
+  `DockTargets::zones_of` give the rects a spot takes the pointer in.
 - New `overlay::layers_above_background`: the layers over the window's background with their rects, as they lie now.
 
 ### craft-ui-contract: a live room in a memoized view

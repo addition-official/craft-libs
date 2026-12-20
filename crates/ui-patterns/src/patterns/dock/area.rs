@@ -1981,8 +1981,8 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                 let hold = sizes.spot_hold;
                 // Outside the area a release floats the unit, as without the live drag: nothing holds there.
                 let held = last.as_ref().filter(|_| body.rect.contains(running.at)).and_then(|last| match &*last.shown {
-                    LiveShown::Docked { dock, spot, .. } => DockTargets::<P>::zone_of(ctx, *dock, spot)
-                        .filter(|zone| zone.expand(hold).contains(running.at))
+                    LiveShown::Docked { dock, spot, .. } => Some(DockTargets::<P>::zones_of(ctx, *dock, spot))
+                        .filter(|zones| zones.iter().any(|zone| zone.expand(hold).contains(running.at)))
                         .and_then(|_| live::spot_shown(&real, spot, unit, self.permissions).map(|shown| (*dock, spot.clone(), shown))),
                     _ => None,
                 });

@@ -996,6 +996,31 @@ fn scrolled_group_targets_stay_inside_the_column_view() {
     assert_eq!(*answers.borrow(), vec![(false, None), (true, Some(1)), (false, None), (true, Some(2))]);
 }
 
+/// A spot registered in two zones apart (a column's edge band and its bar) keeps them apart: a live drag holds the
+/// spot it shows while the pointer is near one of them, not anywhere in the rect that spans both.
+#[trial]
+fn a_spot_in_two_zones_apart_keeps_them_apart() {
+    use craft_behavior::DockSide;
+    use craft_ui::docking::{DockSpot, DockTargets};
+    use std::cell::RefCell;
+    let dock = egui::Id::unique("a spot in two zones");
+    let band = Rect::from_min_size(Pos2::new(10.0, 60.0), Vec2::new(30.0, 300.0));
+    let bar = Rect::from_min_size(Pos2::new(10.0, 60.0), Vec2::new(400.0, 24.0));
+    let between = Pos2::new(200.0, 250.0);
+    let zones = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&zones);
+    let mut fixture = Fixture::new(move |ui| {
+        *seen.borrow_mut() = DockTargets::<usize>::zones_of(ui.ctx(), dock, &DockSpot::Edge(DockSide::Start));
+        for zone in [band, bar] {
+            DockTargets::<usize>::register(ui.ctx(), dock, DockSpot::Edge(DockSide::Start), zone);
+        }
+    });
+    fixture.room(Vec2::new(500.0, 400.0)).settle();
+    let zones = zones.borrow();
+    assert_eq!(zones.len(), 2, "the spot keeps both zones: {zones:?}");
+    assert!(zones.iter().all(|zone| !zone.expand(12.0).contains(between)), "a point between the zones is near neither: {zones:?}");
+}
+
 /// Adjoining icon columns share a union only over shared height, and a clip limits where a column counts.
 #[trial]
 fn adjoining_icon_columns_merge_only_with_shared_height_inside_the_clip() {
