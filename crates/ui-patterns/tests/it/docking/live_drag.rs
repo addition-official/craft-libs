@@ -700,6 +700,26 @@ fn a_pointer_shaking_between_two_spots_keeps_one_layout() {
     assert!(swaps.is_empty(), "shaking 22 points across the comments' start edge, the layout swapped at offsets {swaps:?}");
 }
 
+/// As the pointer leaves the window during a drag, a pass may see the session without a pointer: the area keeps
+/// showing the unit lifted where it was, not the layout without the drag.
+#[trial]
+fn the_pointer_leaving_the_window_keeps_the_unit_lifted() {
+    let mut bed = bed(docked(), live());
+    let base = bed.base();
+    let grab = bed.tab(5).center();
+    let to = on_canvas(&bed);
+    bed.drag(grab, to);
+    bed.rest();
+    let (lifted, layer) = bed.body(5).expect("the panel shows lifted");
+    assert_ne!(layer, base, "the panel lifts");
+    bed.fixture.frame(vec![Event::PointerGone]);
+    let (now, layer) = bed.body(5).expect("the panel shows");
+    assert_ne!(layer, base, "with the pointer gone the panel stays lifted, not back in its dock");
+    assert!(near(now, lifted), "it stays where it was: {lifted:?} -> {now:?}");
+    bed.escape();
+    assert_eq!(bed.layout(), docked(), "Escape leaves the layout as it was");
+}
+
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it
 /// changes nothing.
 #[trial]

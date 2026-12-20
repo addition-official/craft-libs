@@ -1557,6 +1557,8 @@ struct LiveDrag<P> {
     said: Option<String>,
     /// The layer the lifted unit last showed on, which lies over the area but takes no pointer.
     lifted_layer: Option<egui::LayerId>,
+    /// The pointer of the last pass.
+    at: Pos2,
 }
 
 /// What a pass of a live drag shows.
@@ -1603,7 +1605,11 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         // A window in an OS window of its own moves with the OS, which the app window cannot show it under.
         let in_os_window =
             |unit: &DragUnit<P>| current.layout().floating.iter().any(|window| window.contains(unit.lead()) && window.native.is_some());
-        let running = live::running::<P>(ctx, self.dock, current.layout())
+        // The pointer the last pass saw, for a pass in which the session has none (the pointer leaving the window).
+        let seen = crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| {
+            live.as_ref().filter(|live| live.session == drag::started(ctx)).map(|live| live.at)
+        });
+        let running = live::running::<P>(ctx, self.dock, current.layout(), seen)
             .filter(|running| running.strip.is_none() && (self.permissions)(running.unit.lead()).movable && !in_os_window(&running.unit));
         let Some(running) = running else {
             crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| *live = None);
@@ -1654,7 +1660,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         let released = !crate::runtime::pointer::frame(ctx).buttons.contains(craft_behavior::Buttons::PRIMARY);
         // A run of the area with no room (a host measuring its layout) shows what the last pass showed and decides
         // nothing: what it saw would replace what the area shows and holds.
-        let frozen = released || !body.rect.is_positive();
+        let frozen = released || !body.rect.is_positive() || running.pointerless;
         let held_rect = last.as_ref().filter(|_| frozen).and_then(|last| match last.shown.as_ref() {
             LiveShown::Lifted { rect, .. } => Some(*rect),
             _ => None,
@@ -1801,6 +1807,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
             workspace: kept_workspace,
             said,
             lifted_layer: last.as_ref().and_then(|last| last.lifted_layer),
+            at: running.at,
         };
         if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
             let kind = match &*live.shown { LiveShown::Lifted { .. } => "lifted", LiveShown::Docked { .. } => "docked", _ => "home" };
