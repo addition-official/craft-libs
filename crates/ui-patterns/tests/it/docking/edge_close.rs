@@ -4,7 +4,7 @@
 use craft_behavior::Axis;
 use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, Permissions, SplitSize, Workspace};
 use craft_ui::contract::{Bind, BodyCx, PlainData, SizeLimits, Tracked};
-use craft_ui::docking::{DividerKind, DockConfig, DockPanels, DockSource, HidePanels, PanelKey, PanelSpec, PanelSpecs, SourceKind};
+use craft_ui::docking::{DockConfig, DockPanels, HidePanels, PanelKey, PanelSpec, PanelSpecs};
 use craft_ui::patterns::dock::DockArea;
 use craft_ui::runtime::frame::take_output;
 use craft_ui::testing::{Fixture, pointer, trial};
@@ -74,7 +74,6 @@ struct Dock {
     fixture: Fixture,
     workspace: Rc<RefCell<Arc<Workspace<u32>>>>,
     columns: Reported<(u32, Rect)>,
-    sources: Reported<DockSource<u32>>,
     /// The panel's rights, which a trial can change between passes.
     specs: Rc<RefCell<Tracked<Rights>>>,
 }
@@ -94,8 +93,8 @@ impl Dock {
         let columns = vec![Column::new(groups).with_width(300.0)];
         let root = Node::split(Axis::X, SplitSize::FixedFirst(300.0), Node::dock(DockEdge::Start, columns), Node::tabs(vec![CANVAS], 0));
         let workspace = Rc::new(RefCell::new(Arc::new(Workspace::new(Layout::new(Some(root), Vec::new())))));
-        let (columns, sources): (Reported<(u32, Rect)>, Reported<DockSource<u32>>) = (Rc::default(), Rc::default());
-        let (held, placed, drawn) = (Rc::clone(&workspace), Rc::clone(&columns), Rc::clone(&sources));
+        let columns: Reported<(u32, Rect)> = Rc::default();
+        let (held, placed) = (Rc::clone(&workspace), Rc::clone(&columns));
         let specs = Rc::new(RefCell::new(Tracked::new(rights)));
         let rights = Rc::clone(&specs);
         let keep = Tracked::new(BTreeSet::from([PanelKey::of(&TOOLS), PanelKey::of(&CANVAS)]));
@@ -110,10 +109,9 @@ impl Dock {
             let out = area.show(ui);
             *held.borrow_mut() = workspace;
             *placed.borrow_mut() = out.columns;
-            *drawn.borrow_mut() = out.sources;
         });
         fixture.room(Vec2::new(900.0, 500.0)).settle();
-        Dock { fixture, workspace, columns, sources, specs }
+        Dock { fixture, workspace, columns, specs }
     }
 
     /// Gives the panel the rights `drag_closes` and `collapses` from the next pass on, as a host that changes them.
@@ -131,8 +129,9 @@ impl Dock {
 
     /// Where a press takes the column's inner edge.
     fn edge(&self) -> Pos2 {
-        let kind = SourceKind::Divider(DividerKind::ColumnEdge(TOOLS));
-        self.sources.borrow().iter().find(|source| source.kind == kind).map(|source| source.rect.center()).expect("the column's inner edge shows")
+        // This base reports no drag sources: the edge's handle lies just inside the column's inner (right) side.
+        let column = self.column().expect("the column's inner edge shows");
+        Pos2::new(column.right() - 2.0, column.center().y)
     }
 
     /// Where the pointer asks the column for `width`: the inner edge's coordinate, at the edge's height.
