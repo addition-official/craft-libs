@@ -54,6 +54,28 @@ pub fn running<P: Clone + Eq + Hash + Send + Sync + 'static>(ctx: &Context, dock
     Some(Running { unit, at, source: drag.source, strip: None, title_row: false, pressed, pointerless })
 }
 
+/// The tab or group drag that started in the dock area `dock` and ended in the frame before at a release no target
+/// took (outside the window), as a pointerless [`Running`] at `at`, the pointer the caller saw last: the pass in which
+/// the drop it showed lands shows what the drag showed, not the layout without it. `layer` places the release.
+pub fn ended_untaken<P: Clone + Eq + Hash + Send + Sync + 'static>(
+    ctx: &Context,
+    dock: Id,
+    layout: &Layout<P>,
+    layer: egui::LayerId,
+    at: Option<Pos2>,
+) -> Option<Running<P>> {
+    let at = at?;
+    let ours = |started: Option<super::drop::Arrangement>| started.is_some_and(|started| started.dock == dock);
+    if let Some(end) = drag::ended_with::<GroupDrag<P>>(ctx, layer).filter(|end| end.op.is_none() && ours(end.payload.started)) {
+        let drag = end.payload;
+        let unit = drag.unit(layout)?;
+        return Some(Running { unit, at, source: drag.source, strip: drag.strip, title_row: drag.title_row, pressed: None, pointerless: true });
+    }
+    let end = drag::ended_with::<PanelDrag>(ctx, layer).filter(|end| end.op.is_none() && ours(end.payload.started))?;
+    let unit = end.payload.unit(layout)?;
+    Some(Running { unit, at, source: end.payload.source, strip: None, title_row: false, pressed: None, pointerless: true })
+}
+
 /// What a dock area shows for a running live drag, and so what a release makes.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
