@@ -31,21 +31,27 @@ pub struct Running<P> {
     /// Where the press that started the drag was, while the button is held: the point grabbed. The pointer has
     /// often travelled far from it by the first pass that sees the drag.
     pub pressed: Option<Pos2>,
+    /// The session has no pointer in this pass, and `at` is the one the caller saw last: nothing should change.
+    pub pointerless: bool,
 }
 
 /// The tab or group drag that started in the dock area `dock` and runs now, over `layout`: `None` for a drag that
-/// started elsewhere (another dock, a host's own source), and for one whose unit is not in `layout`.
-pub fn running<P: Clone + Eq + Hash + Send + Sync + 'static>(ctx: &Context, dock: Id, layout: &Layout<P>) -> Option<Running<P>> {
+/// started elsewhere (another dock, a host's own source), and for one whose unit is not in `layout`. A pass in which the
+/// session has no pointer (the pointer just left the window) gives `at`, the pointer the caller saw last, with
+/// [`Running::pointerless`]; with no such `at` it gives `None` too.
+pub fn running<P: Clone + Eq + Hash + Send + Sync + 'static>(ctx: &Context, dock: Id, layout: &Layout<P>, at: Option<Pos2>) -> Option<Running<P>> {
     let ours = |started: Option<super::drop::Arrangement>| started.is_some_and(|started| started.dock == dock);
-    if let Some((drag, at)) = drag::dragging::<GroupDrag<P>>(ctx).filter(|(drag, _)| ours(drag.started)) {
-        let unit = drag.unit(layout)?;
-        let pressed = ctx.input(|input| input.pointer.press_origin());
-        return Some(Running { unit, at, source: drag.source, strip: drag.strip, title_row: drag.title_row, pressed });
-    }
-    let (drag, at) = drag::dragging::<PanelDrag>(ctx).filter(|(drag, _)| ours(drag.started))?;
-    let unit = drag.unit(layout)?;
     let pressed = ctx.input(|input| input.pointer.press_origin());
-    Some(Running { unit, at, source: drag.source, strip: None, title_row: false, pressed })
+    let pointer = |drag_at: Option<Pos2>| drag_at.map(|now| (now, false)).or(at.map(|last| (last, true)));
+    if let Some(drag) = drag::active::<GroupDrag<P>>(ctx).filter(|drag| ours(drag.started)) {
+        let (at, pointerless) = pointer(drag::dragging::<GroupDrag<P>>(ctx).map(|(_, at)| at))?;
+        let unit = drag.unit(layout)?;
+        return Some(Running { unit, at, source: drag.source, strip: drag.strip, title_row: drag.title_row, pressed, pointerless });
+    }
+    let drag = drag::active::<PanelDrag>(ctx).filter(|drag| ours(drag.started))?;
+    let (at, pointerless) = pointer(drag::dragging::<PanelDrag>(ctx).map(|(_, at)| at))?;
+    let unit = drag.unit(layout)?;
+    Some(Running { unit, at, source: drag.source, strip: None, title_row: false, pressed, pointerless })
 }
 
 /// What a dock area shows for a running live drag, and so what a release makes.
