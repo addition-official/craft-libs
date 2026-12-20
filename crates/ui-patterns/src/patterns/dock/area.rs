@@ -1786,6 +1786,11 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
             .chain(revealed)
             .collect();
         let kept = last.as_ref().and_then(|last| last.kept.clone());
+        // The first pass that lifts the unit knows no spot yet: it shows the layout closed up wherever the pointer is,
+        // even home. It registers the spots and is run again at once, so the pass painted resolves the pointer.
+        if kept.is_none() && !frozen {
+            ctx.request_discard("a live drag's first pass registers the spots it resolves by");
+        }
         let previewed = match &shown {
             LiveShown::Docked { .. } => workspace.layout().clone(),
             LiveShown::Lifted { float: Some(float), .. } => {
