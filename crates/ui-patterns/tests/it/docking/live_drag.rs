@@ -720,6 +720,26 @@ fn the_pointer_leaving_the_window_keeps_the_unit_lifted() {
     assert_eq!(bed.layout(), docked(), "Escape leaves the layout as it was");
 }
 
+/// A unit picked up over a spot shows that spot's drop from the first frame it lifts: no frame shows it lifted with the
+/// layout closed up before the drag has the spots to know the pointer is over one.
+#[trial]
+fn a_unit_picked_up_over_a_spot_shows_its_drop_from_the_first_frame() {
+    let mut bed = bed(docked(), live());
+    let grab = bed.tab(5).center();
+    bed.fixture.frame(vec![moved(grab)]);
+    bed.fixture.frame(vec![press(grab)]);
+    let mut floating = Vec::new();
+    for step in 1..=8 {
+        let at = grab + Vec2::new(4.0 * step.min(4) as f32, 0.0);
+        bed.fixture.frame(vec![moved(at)]);
+        // A release that floats the unit is what a lifted unit with no spot under it shows.
+        floating.push(bed.previewed().is_some_and(|layout| layout.floating.iter().any(|window| window.contains(&5))));
+    }
+    assert!(bed.body(5).is_some_and(|(_, layer)| layer != bed.base()), "the panel lifts");
+    assert!(!floating.iter().any(|floats| *floats), "held over a spot, no frame shows the unit lifted with no spot: {floating:?}");
+    bed.escape();
+}
+
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it
 /// changes nothing.
 #[trial]
