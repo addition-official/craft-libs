@@ -650,10 +650,10 @@ fn a_shaking_pointer_toward_a_spot_the_unit_may_not_take_keeps_one_layout() {
     assert!(kept.iter().all(|kept| *kept), "ten points into the group and back, the drop stays shown: {kept:?}");
 }
 
-/// As an app lays out a tool list that shares no column on the start side and comments on the end side: a pointer that
-/// shakes across the start edge of the comments' dock, between the spots there, keeps one layout.
-#[trial]
-fn a_pointer_shaking_between_two_spots_keeps_one_layout() {
+/// As an app lays out a tool list that shares no column on the start side and comments on the end side: shakes the
+/// pointer 22 points across the start edge of the comments' dock, between the spots there, at offsets from that edge;
+/// returns the offsets where the shown layout swapped.
+fn swaps_between_two_spots() -> Vec<i32> {
     let root = Node::split(
         Axis::X,
         SplitSize::Ratio(0.25),
@@ -671,7 +671,7 @@ fn a_pointer_shaking_between_two_spots_keeps_one_layout() {
     bed.drag(grab, canvas);
     bed.rest();
     let (comments, _) = bed.body(6).expect("the comments show");
-    let mut flips = Vec::new();
+    let mut swaps = Vec::new();
     let mut from = canvas;
     for dx in (-40..=40).step_by(4) {
         let a = Pos2::new(comments.left() + dx as f32, comments.center().y);
@@ -685,12 +685,19 @@ fn a_pointer_shaking_between_two_spots_keeps_one_layout() {
             .collect();
         // Past the first two frames, which may leave one spot for the other once, the layout holds.
         if shown[2..].windows(2).any(|pair| pair[0] != pair[1]) {
-            flips.push(dx);
+            swaps.push(dx);
         }
         from = a;
     }
     bed.escape();
-    assert!(flips.is_empty(), "shaking 22 points across the comments' start edge, the layout swapped at offsets {flips:?}");
+    swaps
+}
+
+/// A pointer that shakes across the boundary of two spots keeps one layout.
+#[trial]
+fn a_pointer_shaking_between_two_spots_keeps_one_layout() {
+    let swaps = swaps_between_two_spots();
+    assert!(swaps.is_empty(), "shaking 22 points across the comments' start edge, the layout swapped at offsets {swaps:?}");
 }
 
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it

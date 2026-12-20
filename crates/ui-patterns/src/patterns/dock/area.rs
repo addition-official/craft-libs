@@ -1947,7 +1947,10 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         // The pass that sees the release shows what the pass before showed, which the release makes: the pointer of a
         // release can lie elsewhere than the last move, outside the window among others.
         let released = !crate::runtime::pointer::frame(ctx).buttons.contains(craft_behavior::Buttons::PRIMARY);
-        let held_rect = last.as_ref().filter(|_| released).and_then(|last| match last.shown.as_ref() {
+        // A run of the area with no room (a host measuring its layout) shows what the last pass showed and decides
+        // nothing: what it saw would replace what the area shows and holds.
+        let frozen = released || !body.rect.is_positive();
+        let held_rect = last.as_ref().filter(|_| frozen).and_then(|last| match last.shown.as_ref() {
             LiveShown::Lifted { rect, .. } => Some(*rect),
             _ => None,
         });
@@ -1956,7 +1959,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         let revealed = [revealed_dock_registry(self.dock, DockEdge::Start), revealed_dock_registry(self.dock, DockEdge::End)];
         let window_docks: Vec<Id> = lifted_layout.floating.iter().map(|window| window_dock(self.dock, window.id)).chain(revealed).collect();
         // The spot under the pointer, by the registries of the layout without the unit, once a pass has shown it.
-        let resolves = !released
+        let resolves = !frozen
             && last.as_ref().and_then(|last| last.kept.as_ref()).is_some_and(|kept| kept.room == body.rect)
             && !drag::drop_modifiers(ctx).cmd
             && !(running.title_row && !self.config.title_bar_docks);
@@ -1993,7 +1996,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                 }
             })
             .flatten();
-        let shown = match (last.as_ref().filter(|_| released), spot) {
+        let shown = match (last.as_ref().filter(|_| frozen), spot) {
             (Some(last), _) => LiveShown::clone(&last.shown),
             (None, Some((dock, spot, LiveSpot::Docked { action, after, .. }))) => LiveShown::docked(dock, spot, action, *after),
             (None, Some((_, _, LiveSpot::Home))) => LiveShown::Home,
