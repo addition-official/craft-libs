@@ -24,7 +24,10 @@ const SLACK: f32 = 1.0;
 
 /// Panels named by number; [`CANVAS`] is a canvas.
 #[derive(craft_ui::contract::PlainData)]
-pub(crate) struct Specs;
+pub(crate) struct Specs {
+    /// Panel 5 shares no column with another group, as a host's tool list may not.
+    lone: bool,
+}
 
 impl PanelSpecs<usize> for Specs {
     fn spec(&self, panel: &usize) -> PanelSpec {
@@ -33,7 +36,11 @@ impl PanelSpecs<usize> for Specs {
     }
 
     fn permissions(&self, panel: &usize) -> Permissions {
-        if *panel == CANVAS { Permissions::PROTECTED } else { Permissions::ALL }
+        match *panel {
+            CANVAS => Permissions::PROTECTED,
+            5 if self.lone => Permissions::ALL.shares_column(false),
+            _ => Permissions::ALL,
+        }
     }
 }
 
@@ -100,11 +107,15 @@ pub(crate) fn bed_in(layout: Layout<usize>, config: DockConfig, motion: MotionMo
 /// A bed whose area shows on an egui layer of its own above the window's base, as an app shows its dock inside a
 /// layer, when `layered`.
 pub(crate) fn bed_with(layout: Layout<usize>, config: DockConfig, motion: MotionMode, layered: bool) -> Bed {
+    bed_of(layout, config, motion, layered, Specs { lone: false })
+}
+
+fn bed_of(layout: Layout<usize>, config: DockConfig, motion: MotionMode, layered: bool, specs: Specs) -> Bed {
     let workspace = Rc::new(RefCell::new(Arc::new(Workspace::new(layout))));
     let bodies: Bodies = Rc::default();
     let sources: Sources = Rc::default();
     let previewed: Previewed = Rc::default();
-    let (held, seen, reported, specs) = (Rc::clone(&workspace), Rc::clone(&bodies), Rc::clone(&sources), Tracked::new(Specs));
+    let (held, seen, reported, specs) = (Rc::clone(&workspace), Rc::clone(&bodies), Rc::clone(&sources), Tracked::new(specs));
     let shows = Rc::clone(&previewed);
     let mut fixture = Fixture::new(move |ui| {
         seen.borrow_mut().clear();
@@ -211,8 +222,10 @@ impl Bed {
         self.fixture.settle();
     }
 
+    /// Presses Escape and lets it up: a press of a key still down is a repeat, which cancels nothing.
     pub(crate) fn escape(&mut self) {
-        self.fixture.frame(vec![Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        self.fixture.frame(vec![escape_key(true)]);
+        self.fixture.frame(vec![escape_key(false)]);
         self.fixture.settle();
     }
 
@@ -220,6 +233,11 @@ impl Bed {
     pub(crate) fn base(&self) -> LayerId {
         self.body(CANVAS).or_else(|| self.body(1)).expect("the docked tree shows").1
     }
+}
+
+/// Escape going down (`true`) or up.
+pub(crate) fn escape_key(pressed: bool) -> Event {
+    Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }
 }
 
 fn near(a: Rect, b: Rect) -> bool {
@@ -431,6 +449,79 @@ fn escape_focus_loss_and_a_release_at_home_change_nothing() {
         bed.release(home);
     });
     assert!(home.2, "a release over the place the panel came from leaves it there");
+}
+
+/// Escape while the button is still held, then the release: the drag ends at the Escape and the release makes nothing,
+/// neither the float a release over the canvas would make nor the drop a spot shows, for a tab and for a group by its
+/// bar.
+#[trial]
+fn escape_while_held_then_the_release_changes_nothing() {
+    for (by_bar, over_spot) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut bed = bed(docked(), live());
+        let before = Arc::clone(&bed.workspace.borrow());
+        let (lower, _) = bed.body(6).expect("the lower group shows");
+        let grab = if by_bar { bed.source(|kind| *kind == SourceKind::GroupBar(5)).center() } else { bed.tab(5).center() };
+        let to = if over_spot { Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1) } else { on_canvas(&bed) };
+        bed.drag(grab, to);
+        bed.rest();
+        let lifted = bed.body(5).is_some_and(|(_, layer)| layer != bed.base());
+        assert_eq!(lifted, !over_spot, "held (bar: {by_bar}, over a spot: {over_spot}): the panel shows lifted only off a spot");
+        bed.fixture.frame(vec![escape_key(true)]);
+        bed.fixture.frame(vec![escape_key(false)]);
+        let running = drag::active::<craft_ui::docking::GroupDrag<usize>>(bed.fixture.ctx()).is_some()
+            || drag::active::<craft_ui::docking::PanelDrag>(bed.fixture.ctx()).is_some();
+        assert!(!running, "Escape ends the drag while the button is held (bar: {by_bar}, over a spot: {over_spot})");
+        bed.release(to);
+        assert!(Arc::ptr_eq(&before, &bed.workspace.borrow()), "the release after Escape writes nothing (bar: {by_bar}, over a spot: {over_spot})");
+        assert_eq!(bed.layout(), docked(), "the layout is as it was (bar: {by_bar}, over a spot: {over_spot})");
+        let base = bed.base();
+        assert!(bed.places(5).iter().all(|(_, layer)| *layer == base), "the panel shows back in the dock");
+    }
+}
+
+/// Over the middle and each side of another group the live drag offers the drop a drag without it makes, never fewer:
+/// joining as a tab, splitting above, below or beside. A panel that may share no column joins no group of another
+/// column and stacks in none, live or not: over such a group's middle both float it.
+#[trial]
+fn over_another_group_the_live_drag_offers_the_drops_the_ghost_does() {
+    // Shares of the other group's body: its middle, near its top, its bottom, its start and its end.
+    let points = [(0.5, 0.5), (0.5, 0.08), (0.5, 0.92), (0.06, 0.5), (0.94, 0.5)];
+    let made = |config: DockConfig, lone: bool, (x, y): (f32, f32)| {
+        // `[5]` in a column of its own beside the column of `[6, 7]`, as a host's tool list beside its comments.
+        let columns = vec![Column::new(vec![Group::new(vec![5], 0)]), Column::new(vec![Group::new(vec![6, 7], 0)])];
+        let root = Node::split(Axis::X, SplitSize::Ratio(0.5), Node::tabs(vec![CANVAS], 0), Node::dock(DockEdge::End, columns));
+        let mut bed = bed_of(Layout::new(Some(root), Vec::new()), config, MotionMode::Reduced, false, Specs { lone });
+        let grab = bed.tab(5).center();
+        let first = on_canvas(&bed);
+        bed.drag(grab, first);
+        // The other group as it shows now: the live drag has closed the column up around it.
+        let (other, _) = bed.body(6).expect("the other group shows");
+        let at = other.min + other.size() * Vec2::new(x, y);
+        bed.move_to(first, at);
+        bed.release(at);
+        let layout = bed.layout();
+        let mut floats: Vec<Vec<usize>> = layout.floating.iter().map(|window| window.panels().copied().collect()).collect();
+        floats.sort();
+        (layout.root.clone(), floats)
+    };
+    for lone in [false, true] {
+        for point in points {
+            let ghost = made(DockConfig::default(), lone, point);
+            let shown = made(live(), lone, point);
+            let floats = |made: &(Option<Node<usize>>, Vec<Vec<usize>>)| made.1.iter().any(|panels| panels.contains(&5));
+            // Where the ghost docks the panel, the live drag docks it the same way. Where the ghost floats it, the live
+            // drag may dock it home (a spot by the place it came from), never fewer.
+            if !floats(&ghost) {
+                assert_eq!(shown, ghost, "at {point:?} of the other group (sharing no column: {lone}), live and ghost drops agree");
+            }
+            if !lone {
+                assert!(!floats(&shown), "at {point:?} the panel docks");
+            }
+            if lone && point == (0.5, 0.5) {
+                assert!(floats(&ghost) && floats(&shown), "a panel that shares no column floats over another group's middle, live or not");
+            }
+        }
+    }
 }
 
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it

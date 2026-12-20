@@ -147,7 +147,7 @@ fn run(shape: fn() -> Layout<usize>, salt: u64, motion: MotionMode) {
                 bed.fixture.frame(Vec::new());
             }
         }
-        let mut end = match rng.below(10) {
+        let end = match rng.below(10) {
             0 => End::Escape,
             1 => End::Blur,
             _ => End::Release,
@@ -162,13 +162,10 @@ fn run(shape: fn() -> Layout<usize>, salt: u64, motion: MotionMode) {
                 bed.fixture.frame(vec![release(pointer)]);
             }
             End::Escape => {
-                bed.fixture.frame(vec![Event::Key {
-                    key: Key::Escape,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: Modifiers::NONE,
-                }]);
+                // A key goes down and comes up: a press of a key still down is a repeat, which cancels nothing.
+                let escape = |pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+                bed.fixture.frame(vec![escape(true)]);
+                bed.fixture.frame(vec![escape(false)]);
             }
             End::Blur => {
                 bed.fixture.frame(vec![Event::WindowFocused(false)]);
@@ -180,11 +177,7 @@ fn run(shape: fn() -> Layout<usize>, salt: u64, motion: MotionMode) {
             bed.fixture.settle();
         }
         if end != End::Release {
-            if end == End::Escape && dragging(&bed) {
-                // Some drags outlive the Escape, about as many with `live_drag` off (the dock's own behaviour, not
-                // this option's): the release below is then the drag's release, which makes what the drag showed.
-                end = End::Release;
-            }
+            assert!(!dragging(&bed), "{at}: the drag ends at the {end:?}, with the button still held");
             // The person lets go of the button after Escape or coming back to the window.
             bed.fixture.frame(vec![release(pointer)]);
             bed.fixture.settle();
