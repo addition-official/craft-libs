@@ -1610,6 +1610,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
             live.as_ref().filter(|live| live.session == drag::started(ctx)).map(|live| live.at)
         });
         let running = live::running::<P>(ctx, self.dock, current.layout(), seen)
+            .or_else(|| live::ended_untaken::<P>(ctx, self.dock, current.layout(), ui.layer_id(), seen))
             .filter(|running| running.strip.is_none() && (self.permissions)(running.unit.lead()).movable && !in_os_window(&running.unit));
         let Some(running) = running else {
             crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| *live = None);
