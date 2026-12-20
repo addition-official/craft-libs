@@ -1696,6 +1696,14 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                     _ => None,
                 });
                 let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.25)).contains(running.at);
+                if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
+                    let raw = DockTargets::<P>::dock_at(ctx, &window_docks, running.at).or(Some(self.dock)).and_then(|dock| DockTargets::<P>::resolve_zone(ctx, dock, running.at));
+                    let last_zone = last.as_ref().and_then(|last| match &*last.shown {
+                        LiveShown::Docked { dock, spot, .. } => Some((format!("{spot:?}"), DockTargets::<P>::zone_of(ctx, *dock, spot))),
+                        _ => None,
+                    });
+                    eprintln!("HOLD at {:?} last {last_zone:?} held {} raw {:?} found {}", running.at, held.is_some(), raw.map(|(spot, _, zone)| (format!("{spot:?}"), zone)), found.is_some());
+                }
                 match (held, found) {
                     (Some(held), Some((dock, spot, zone, shown))) if (dock == held.0 && spot == held.1) || clearly_in(zone) => {
                         Some((dock, spot, shown))
