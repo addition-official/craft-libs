@@ -1799,6 +1799,17 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
             said,
             lifted_layer: last.as_ref().and_then(|last| last.lifted_layer),
         };
+        if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
+            let kind = match &*live.shown { LiveShown::Lifted { .. } => "lifted", LiveShown::Docked { .. } => "docked", _ => "home" };
+            eprintln!(
+                "STORE frame {} pass {} shown {kind} resolves {resolves} released {released} kept-room {:?} body {:?} at {:?}",
+                ctx.cumulative_frame_nr(),
+                ctx.cumulative_pass_nr(),
+                live.kept.as_ref().map(|kept| kept.room),
+                body.rect,
+                running.at
+            );
+        }
         crate::runtime::memory::with_session(ctx, slot, |slot: &mut Option<LiveDrag<P>>| *slot = Some(live));
         Some(LivePass { workspace, window, blank, lifted, docks, lifted_dock, room: body.rect, previewed })
     }
