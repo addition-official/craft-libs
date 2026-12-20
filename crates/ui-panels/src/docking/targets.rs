@@ -50,6 +50,9 @@ pub struct DockSizes {
     /// How far a band (edge, seam, column edge, new dock) reaches into a tab strip from its drop line (the least hit
     /// size): the rest of the strip joins the group.
     pub strip_reach: f32,
+    /// How far past the spot a live drag shows its drop at the pointer may go before the drag shows another (half the
+    /// least grab size): a hand that shakes on a spot's edge keeps one layout.
+    pub spot_hold: f32,
     /// The least extent of a pane along a split, and of a dock (the pane's least size).
     pub least_pane: f32,
     /// The height of a group's tab strip or section title row (the panel header height), which every group height includes.
@@ -162,6 +165,7 @@ impl DockSizes {
             gap: size.pane.gap,
             dock_gap: size.pane.gap,
             strip_reach: size.hit.target,
+            spot_hold: size.hit.grab * 0.5,
             least_pane: size.pane.least,
             strip: size.panel_header,
             bar: size.bar.column,
@@ -580,6 +584,11 @@ impl<P: Clone> DockTargets<P> {
     /// ([`DockSpot::Tab`]) holds `at`, a band holds it only near its line. `None` where no spot holds `at` and where
     /// the winner is `Blocked`.
     fn at(&self, at: Pos2) -> Option<(DockSpot<P>, Rect)> {
+        self.zone_at(at).map(|(spot, applies, _)| (spot, applies))
+    }
+
+    /// As [`Self::at`], with the rect the spot takes the pointer in.
+    fn zone_at(&self, at: Pos2) -> Option<(DockSpot<P>, Rect, Rect)> {
         let hits: Vec<(usize, &Target<P>)> = self.targets.iter().enumerate().filter(|(_, target)| target.rect.contains(at)).collect();
         let hidden_below = hits.iter().rev().find(|(_, target)| matches!(target.spot, DockSpot::Blocked)).map(|(order, _)| *order);
         let shown: Vec<(usize, &Target<P>)> = hits.into_iter().filter(|(order, _)| hidden_below.is_none_or(|blocked| *order >= blocked)).collect();
@@ -590,7 +599,7 @@ impl<P: Clone> DockTargets<P> {
             .max_by_key(|(order, target)| (target.spot.priority(), *order))?;
         match &winner.1.spot {
             DockSpot::Blocked => None,
-            spot => Some((spot.clone(), winner.1.applies)),
+            spot => Some((spot.clone(), winner.1.applies, winner.1.rect)),
         }
     }
 }
@@ -656,6 +665,25 @@ impl<P: Clone + Send + 'static> DockTargets<P> {
     /// registration order.
     pub fn resolve(ctx: &Context, dock: Id, at: Pos2) -> Option<(DockSpot<P>, Rect)> {
         Self::with_pass(ctx, |pass| pass.before.iter().find(|(id, _)| *id == dock).and_then(|(_, targets)| targets.at(at))).flatten()
+    }
+
+    /// As [`Self::resolve`], with the rect the spot takes the pointer in (its zone), by the previous pass's
+    /// registrations.
+    pub fn resolve_zone(ctx: &Context, dock: Id, at: Pos2) -> Option<(DockSpot<P>, Rect, Rect)> {
+        Self::with_pass(ctx, |pass| pass.before.iter().find(|(id, _)| *id == dock).and_then(|(_, targets)| targets.zone_at(at))).flatten()
+    }
+
+    /// The rect the spot `spot` of the dock `dock` takes the pointer in, by the previous pass's registrations: the
+    /// union of its zones where it has several. `None` where `dock` registered no such spot.
+    pub fn zone_of(ctx: &Context, dock: Id, spot: &DockSpot<P>) -> Option<Rect>
+    where
+        P: PartialEq,
+    {
+        Self::with_pass(ctx, |pass| {
+            let (_, targets) = pass.before.iter().find(|(id, _)| *id == dock)?;
+            targets.targets.iter().filter(|target| target.spot == *spot).map(|target| target.rect).reduce(Rect::union)
+        })
+        .flatten()
     }
 
     /// The union of the column of icons of the dock `dock` that `at` lies on and every adjoining registered column,
