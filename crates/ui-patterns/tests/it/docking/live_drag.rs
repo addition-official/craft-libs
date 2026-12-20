@@ -579,6 +579,42 @@ fn a_host_layer_that_follows_the_preview_does_not_make_it_flicker() {
     bed.escape();
 }
 
+/// A pointer that shakes on the edge of the spot whose drop shows keeps that layout: the preview leaves the spot only
+/// once the pointer is clearly past it, not at every frame the pointer crosses its edge.
+#[trial]
+fn a_shaking_pointer_on_a_spots_edge_keeps_one_layout() {
+    let mut bed = bed(docked(), live());
+    let (lower, _) = bed.body(6).expect("the lower group shows");
+    let grab = bed.tab(5).center();
+    // The bottom side of the lower group, then out of it toward the canvas, two points at a time.
+    let spot = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
+    bed.drag(grab, spot);
+    bed.rest();
+    let shown = bed.previewed().expect("over the spot the area shows the drop");
+    let step = Vec2::new(0.0, -2.0);
+    let mut at = spot;
+    while bed.previewed().as_ref() == Some(&shown) && at.y > lower.top() {
+        at += step;
+        bed.fixture.frame(vec![moved(at)]);
+    }
+    assert!(bed.previewed().as_ref() != Some(&shown), "the preview leaves the spot once the pointer is out of it");
+    // Back in until the spot shows its drop again: its edge.
+    while bed.previewed().as_ref() != Some(&shown) && at.y < spot.y {
+        at -= step;
+        bed.fixture.frame(vec![moved(at)]);
+    }
+    assert_eq!(bed.previewed().as_ref(), Some(&shown), "the spot shows its drop again");
+    let edge = at;
+    let mut kept = Vec::new();
+    for wobble in 0..10 {
+        let at = if wobble % 2 == 0 { edge + step * 2.0 } else { edge };
+        bed.fixture.frame(vec![moved(at)]);
+        kept.push(bed.previewed().as_ref() == Some(&shown));
+    }
+    assert!(kept.iter().all(|kept| *kept), "four points either side of the edge, the drop stays shown: {kept:?}");
+    bed.escape();
+}
+
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it
 /// changes nothing.
 #[trial]

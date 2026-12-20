@@ -1964,13 +1964,29 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
             .then(|| {
                 let covers = last.as_ref().and_then(|last| last.kept.as_ref()).map(|kept| Arc::clone(&kept.covers)).unwrap_or_default();
                 let top = covers.iter().rev().find(|(_, rect)| rect.contains(running.at)).map(|(layer, _)| *layer);
-                let dock = match DockTargets::<P>::dock_at(ctx, &window_docks, running.at) {
-                    Some(dock) => dock,
+                let found = match DockTargets::<P>::dock_at(ctx, &window_docks, running.at) {
+                    Some(dock) => Some(dock),
                     // A layer other than the area's own (a popup, another window) lies over the area there.
-                    None if top.is_some_and(|top| top != ui.layer_id()) => return None,
-                    None => self.dock,
+                    None if top.is_some_and(|top| top != ui.layer_id()) => None,
+                    None => Some(self.dock),
+                }
+                .and_then(|dock| DockTargets::<P>::resolve_zone(ctx, dock, running.at).map(|(spot, _, zone)| (dock, spot, zone)));
+                // The spot shown holds while the pointer stays near it, so a hand that shakes on its edge does not swap
+                // layouts every frame; the pointer takes another spot once clearly inside it.
+                let hold = sizes.spot_hold;
+                // Outside the area a release floats the unit, as without the live drag: nothing holds there.
+                let held = last.as_ref().filter(|_| body.rect.contains(running.at)).and_then(|last| match &*last.shown {
+                    LiveShown::Docked { dock, spot, .. } => DockTargets::<P>::zone_of(ctx, *dock, spot)
+                        .filter(|zone| zone.expand(hold).contains(running.at))
+                        .map(|_| (*dock, spot.clone())),
+                    _ => None,
+                });
+                let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.25)).contains(running.at);
+                let (dock, spot) = match (held, found) {
+                    (Some(held), Some((dock, spot, zone))) if (dock == held.0 && spot == held.1) || clearly_in(zone) => (dock, spot),
+                    (Some(held), _) => held,
+                    (None, found) => found.map(|(dock, spot, _)| (dock, spot))?,
                 };
-                let (spot, _) = DockTargets::<P>::resolve(ctx, dock, running.at)?;
                 let shown = live::spot_shown(&real, &spot, unit, self.permissions)?;
                 Some((dock, spot, shown))
             })
