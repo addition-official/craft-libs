@@ -553,7 +553,9 @@ impl<P: Value + Debug + Hash + 'static> Component for DockColumn<'_, P> {
                 let _ = divider::declare(cx, rect, EDGE, 0, &edge).sense(Sense::DRAG | Sense::CLICK | Sense::TAKE_FOCUS);
             }
             // The hint's card, while the edge holds the column about to close.
-            self.hint = (self.edge_snap != EdgeSnap::Off && cx.ui.ctx().data(|data| data.get_temp::<bool>(about_to_close_id(cx.id))).unwrap_or(false)).then(|| {
+            self.hint = (self.edge_snap != EdgeSnap::Off
+                && cx.ui.ctx().data(|data| data.get_temp::<bool>(about_to_close_id(cx.id))).unwrap_or(false))
+            .then(|| {
                 let pad = cx.style.hint_pad;
                 let room = (rect.width() - 2.0 * cx.style.hint_inset - 2.0 * pad).max(0.0);
                 let size = cx.child("hint", &mut Self::hint_label(self.hint_text(&cx.words::<DockWords>())), Proposal::Width(room));

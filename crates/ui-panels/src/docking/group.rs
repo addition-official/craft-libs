@@ -22,7 +22,7 @@ use crate::runtime::memory::sub;
 use crate::sections::FooterBar;
 use crate::style::{ComponentStyle, Corners, RuleLook, RuleWidth, StyleColor, StyleCx, SurfaceKind, TypeRole};
 use crate::tabs::{Tab, TabKind, TabStrip, TornOff};
-use craft_behavior::{CursorIcon, CursorPriority, DockSide, IconId, HitLevel, HitPriority, Metrics, PartKey, PressPhase, Sense, keyed};
+use craft_behavior::{CursorIcon, CursorPriority, DockSide, HitLevel, HitPriority, IconId, Metrics, PartKey, PressPhase, Sense, keyed};
 use craft_theme::{ControlSize, GripMark, GripShape, Tokens};
 use egui::{Id, Pos2, Rect, Response, Ui, Vec2};
 use std::borrow::Cow;

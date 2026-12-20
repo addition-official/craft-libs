@@ -1369,7 +1369,14 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
             let Some(output) = icons(cell, open) else { return };
             self.report.flyout.extend(output.edit.events);
             self.rail_work(output.front);
-            ColumnWork { iconic: output.iconic, picked: output.picked, resized: Vec::new(), width: output.width, flyout: output.flyout, closed_by_edge: None }
+            ColumnWork {
+                iconic: output.iconic,
+                picked: output.picked,
+                resized: Vec::new(),
+                width: output.width,
+                flyout: output.flyout,
+                closed_by_edge: None,
+            }
         } else {
             if !in_window && scene.rail_beside(column) {
                 // The rail keeps to the dock's window edge and the expanded column shows inward of it.
@@ -1384,7 +1391,10 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
                 let Some(output) = icons(rail_cell, None) else { return };
                 self.rail_work(output.front);
                 // The rail's inner edge sets its own width, not the expanded column's.
-                self.column_work(column, ColumnWork { iconic: output.iconic, picked: output.picked, resized: Vec::new(), width: None, flyout: None, closed_by_edge: None });
+                self.column_work(
+                    column,
+                    ColumnWork { iconic: output.iconic, picked: output.picked, resized: Vec::new(), width: None, flyout: None, closed_by_edge: None },
+                );
                 if let (Some(width), Some(first)) = (output.width, column.groups.first().and_then(|group| group.panels.first())) {
                     self.report.actions.push(Action::resize_iconic(first.clone(), Some(width)));
                 }
