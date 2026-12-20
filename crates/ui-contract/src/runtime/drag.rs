@@ -1203,6 +1203,18 @@ pub fn ended_untaken<P: Clone + 'static>(ctx: &Context) -> bool {
     })
 }
 
+/// The payload of type `P` of a drag that ended in the frame before at a release no target took. Test build only: a
+/// stand-in for `ended_with`, which this revision lacks.
+#[doc(hidden)]
+pub fn ended_untaken_payload<P: Clone + 'static>(ctx: &Context) -> Option<P> {
+    crate::runtime::replay::note_input(ctx, crate::runtime::inputs::Input::Drag);
+    let frame = pass::root_frame_nr(ctx);
+    board(ctx, |board| {
+        let ended = board.ended.as_ref().filter(|ended| ended.frame + 1 == frame && ended.op.is_none())?;
+        ended.values.iter().find_map(|value| value.downcast_ref::<P>().cloned())
+    })
+}
+
 /// The end hook: resolves this pass's registrations for the next pass, records the mark, requests the cursor,
 /// and ends the session once its button is up. The session ends in the source window; when a target in another
 /// window holds the drop, it waits there for one more frame so that window's pass takes it.
