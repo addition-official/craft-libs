@@ -1840,17 +1840,33 @@ struct LiveDrag<P> {
     grab: Vec2,
     /// What the area showed in the last pass: what a release makes.
     shown: Arc<LiveShown<P>>,
-    /// The registries of the last pass that showed the unit lifted, with the area's rect then. While the area shows
-    /// a drop's layout, drops resolve by them, so the spots stay where the layout without the unit has them.
-    kept: Option<(Arc<KeptTargets<P>>, Rect)>,
+    /// The registries of the last pass that showed the unit lifted, with the area's rect and the layers over it then.
+    /// While the area shows a drop's layout, drops resolve by them, so the spots stay where the layout without the unit
+    /// has them.
+    kept: Option<Kept<P>>,
     /// The workspace last shown, with the revision of the workspace it was made from and the drop it shows (`None`
     /// for the unit lifted), so a pass that shows the same keeps what the area derived from it.
     workspace: Option<KeptWorkspace<P>>,
     /// What was last announced.
     said: Option<String>,
+    /// The layer the lifted unit last showed on, which lies over the area but takes no pointer.
+    lifted_layer: Option<egui::LayerId>,
 }
 
 /// What a pass of a live drag shows.
+/// What a pass that showed the unit lifted leaves for the passes that show a drop's layout.
+#[derive(Clone)]
+struct Kept<P> {
+    /// The registries of the area and its floating windows.
+    targets: Arc<KeptTargets<P>>,
+    /// The area's rect.
+    room: Rect,
+    /// The layers over the window's background, bottom first, with their screen rects. A host may move a layer of its
+    /// own with the layout the area shows (a tool strip beside the page): what lies over a spot is read from the
+    /// lifted pass, as the spot is, or a drop's layout would move the layer that decides whether the drop shows.
+    covers: Arc<[(egui::LayerId, Rect)]>,
+}
+
 struct LivePass<P> {
     /// The workspace the area shows instead of its own, with rects as the layout keeps them.
     workspace: Arc<Workspace<P>>,
@@ -1941,12 +1957,13 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         let window_docks: Vec<Id> = lifted_layout.floating.iter().map(|window| window_dock(self.dock, window.id)).chain(revealed).collect();
         // The spot under the pointer, by the registries of the layout without the unit, once a pass has shown it.
         let resolves = !released
-            && last.as_ref().and_then(|last| last.kept.as_ref()).is_some_and(|(_, room)| *room == body.rect)
+            && last.as_ref().and_then(|last| last.kept.as_ref()).is_some_and(|kept| kept.room == body.rect)
             && !drag::drop_modifiers(ctx).cmd
             && !(running.title_row && !self.config.title_bar_docks);
         let spot = resolves
             .then(|| {
-                let top = crate::contract::overlay::layer_above_background_at(ctx, running.at);
+                let covers = last.as_ref().and_then(|last| last.kept.as_ref()).map(|kept| Arc::clone(&kept.covers)).unwrap_or_default();
+                let top = covers.iter().rev().find(|(_, rect)| rect.contains(running.at)).map(|(layer, _)| *layer);
                 let dock = match DockTargets::<P>::dock_at(ctx, &window_docks, running.at) {
                     Some(dock) => dock,
                     // A layer other than the area's own (a popup, another window) lies over the area there.
@@ -2034,7 +2051,16 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
             }
             _ => current.layout().clone(),
         };
-        let live = LiveDrag { session, unit: running.unit.clone(), grab, shown: Arc::new(shown), kept, workspace: kept_workspace, said };
+        let live = LiveDrag {
+            session,
+            unit: running.unit.clone(),
+            grab,
+            shown: Arc::new(shown),
+            kept,
+            workspace: kept_workspace,
+            said,
+            lifted_layer: last.as_ref().and_then(|last| last.lifted_layer),
+        };
         crate::runtime::memory::with_session(ctx, slot, |slot: &mut Option<LiveDrag<P>>| *slot = Some(live));
         Some(LivePass { workspace, window, blank, lifted, docks, lifted_dock, room: body.rect, previewed })
     }
@@ -2077,18 +2103,24 @@ fn keep_live_targets<P: Clone + Eq + Hash + Debug + Send + Sync + 'static>(ctx: 
     let slot = live_slot(dock);
     if pass.lifted {
         let kept = DockTargets::<P>::keep(ctx, |id| Some(id) != pass.lifted_dock && pass.docks.contains(&id));
-        let kept = Some((Arc::new(kept), pass.room));
+        let layers = crate::contract::overlay::layers_above_background(ctx);
         crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| {
             if let Some(live) = live.as_mut() {
-                live.kept = kept;
+                // The lifted unit's own layers cover nothing: the pointer passes through them.
+                let lifted = live.lifted_layer;
+                let own = |layer: egui::LayerId| {
+                    lifted.is_some_and(|lifted| layer == lifted || ctx.memory(|memory| memory.areas().parent_layer(layer) == Some(lifted)))
+                };
+                let covers = layers.into_iter().filter(|(layer, _)| !own(*layer)).collect();
+                live.kept = Some(Kept { targets: Arc::new(kept), room: pass.room, covers });
             }
         });
         return;
     }
     let kept = crate::runtime::memory::with_session(ctx, slot, |live: &mut Option<LiveDrag<P>>| live.as_ref().and_then(|live| live.kept.clone()));
-    if let Some((kept, _)) = kept {
+    if let Some(kept) = kept {
         let lifted = pass.lifted_dock;
-        DockTargets::<P>::restore(ctx, &kept, |id| Some(id) == lifted || pass.docks.contains(&id));
+        DockTargets::<P>::restore(ctx, &kept.targets, |id| Some(id) == lifted || pass.docks.contains(&id));
     }
 }
 
@@ -3150,7 +3182,13 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Pass<'_, P> {
         self.lifting = false;
         self.report.sources.truncate(drawn);
         // The pointer passes through it to the spots under it, as through a moving window.
-        crate::runtime::pointer::pass_through(&ctx, &[shown.output.response.layer_id]);
+        let layer = shown.output.response.layer_id;
+        crate::runtime::pointer::pass_through(&ctx, &[layer]);
+        crate::runtime::memory::with_session(&ctx, live_slot(scene.dock), |live: &mut Option<LiveDrag<P>>| {
+            if let Some(live) = live.as_mut() {
+                live.lifted_layer = Some(layer);
+            }
+        });
     }
 
     /// Adds the float of a tab torn off its strip by a release outside every target. A live drag's unit is not where

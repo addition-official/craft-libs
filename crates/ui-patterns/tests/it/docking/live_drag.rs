@@ -4,7 +4,7 @@
 use super::Numbered;
 use craft_behavior::Axis;
 use craft_behavior::MotionMode;
-use craft_behavior::dock::{Column, DockEdge, Floating, Group, Layout, Node, Permissions, SplitSize, Workspace};
+use craft_behavior::dock::{Action, Column, DockEdge, Floating, Group, Layout, Node, Permissions, SplitSize, Workspace};
 use craft_ui::contract::{Bind, BodyCx, Tracked};
 use craft_ui::docking::{DockConfig, DockPanels, PanelSpec, PanelSpecs, SourceKind};
 use craft_ui::patterns::dock::DockArea;
@@ -21,6 +21,12 @@ const ROOM: Vec2 = Vec2::new(1000.0, 640.0);
 /// The canvas of the test layouts, which takes no drop.
 pub(crate) const CANVAS: usize = 9;
 const SLACK: f32 = 1.0;
+/// The size of a host's tool strip by the canvas's start edge.
+const STRIP: Vec2 = Vec2::new(120.0, 240.0);
+/// The panel of a host's tool strip: a floating window that shares no column, as an app keeps it.
+const STRIP_PANEL: usize = 11;
+/// Where a host's tool strip lies from the canvas's top-left corner.
+const STRIP_AT: Vec2 = Vec2::new(2.0, 2.0);
 
 /// Panels named by number; [`CANVAS`] is a canvas.
 #[derive(craft_ui::contract::PlainData)]
@@ -39,6 +45,7 @@ impl PanelSpecs<usize> for Specs {
         match *panel {
             CANVAS => Permissions::PROTECTED,
             5 if self.lone => Permissions::ALL.shares_column(false),
+            STRIP_PANEL => Permissions::ALL.collapses(false).shares_column(false),
             _ => Permissions::ALL,
         }
     }
@@ -107,10 +114,12 @@ pub(crate) fn bed_in(layout: Layout<usize>, config: DockConfig, motion: MotionMo
 /// A bed whose area shows on an egui layer of its own above the window's base, as an app shows its dock inside a
 /// layer, when `layered`.
 pub(crate) fn bed_with(layout: Layout<usize>, config: DockConfig, motion: MotionMode, layered: bool) -> Bed {
-    bed_of(layout, config, motion, layered, Specs { lone: false })
+    bed_of(layout, config, motion, layered, Specs { lone: false }, false)
 }
 
-fn bed_of(layout: Layout<usize>, config: DockConfig, motion: MotionMode, layered: bool, specs: Specs) -> Bed {
+/// A bed, with `strip` a host's own layer drawn over the area by the canvas's start edge in each pass, as an app's tool
+/// strip that follows the page shows.
+fn bed_of(layout: Layout<usize>, config: DockConfig, motion: MotionMode, layered: bool, specs: Specs, strip: bool) -> Bed {
     let workspace = Rc::new(RefCell::new(Arc::new(Workspace::new(layout))));
     let bodies: Bodies = Rc::default();
     let sources: Sources = Rc::default();
@@ -136,6 +145,16 @@ fn bed_of(layout: Layout<usize>, config: DockConfig, motion: MotionMode, layered
         } else {
             area.show(ui)
         };
+        if strip {
+            // As an app keeps its tool strip by the page: the floating window of [`STRIP_PANEL`] moves, in the app's own
+            // workspace, to the canvas's start edge as the area showed it.
+            let canvas = seen.borrow().iter().find(|(panel, _, _)| *panel == CANVAS).map(|(_, rect, _)| *rect);
+            if let Some(canvas) = canvas {
+                let rect = Rect::from_min_size(canvas.min + STRIP_AT, STRIP);
+                let lone = Specs { lone: false };
+                drop(Arc::make_mut(&mut workspace).apply(Action::move_floating(STRIP_PANEL, rect), false, |panel: &usize| lone.permissions(panel)));
+            }
+        }
         *reported.borrow_mut() = output.sources.iter().map(|source| (source.kind.clone(), source.rect)).collect();
         *shows.borrow_mut() = output.previewed;
         *held.borrow_mut() = workspace;
@@ -490,7 +509,7 @@ fn over_another_group_the_live_drag_offers_the_drops_the_ghost_does() {
         // `[5]` in a column of its own beside the column of `[6, 7]`, as a host's tool list beside its comments.
         let columns = vec![Column::new(vec![Group::new(vec![5], 0)]), Column::new(vec![Group::new(vec![6, 7], 0)])];
         let root = Node::split(Axis::X, SplitSize::Ratio(0.5), Node::tabs(vec![CANVAS], 0), Node::dock(DockEdge::End, columns));
-        let mut bed = bed_of(Layout::new(Some(root), Vec::new()), config, MotionMode::Reduced, false, Specs { lone });
+        let mut bed = bed_of(Layout::new(Some(root), Vec::new()), config, MotionMode::Reduced, false, Specs { lone }, false);
         let grab = bed.tab(5).center();
         let first = on_canvas(&bed);
         bed.drag(grab, first);
@@ -522,6 +541,42 @@ fn over_another_group_the_live_drag_offers_the_drops_the_ghost_does() {
             }
         }
     }
+}
+
+/// A host's window that follows the layout the area shows (a tool strip the app keeps by the page's edge) and lies over
+/// a spot in the layout without the unit decides once whether that spot shows its drop: held still there, the area
+/// shows one layout, not the lifted unit and the drop by turns as the window moves over the spot and away. Found in a
+/// real window: held just past the drag threshold by the window's empty start side, the layout flickered.
+#[trial]
+fn a_host_layer_that_follows_the_preview_does_not_make_it_flicker() {
+    // `[5]` alone in a start dock: lifted, it leaves the start side empty and the canvas, with the strip, moves there.
+    let root = Node::split(
+        Axis::X,
+        SplitSize::Ratio(0.3),
+        Node::dock(DockEdge::Start, vec![Column::new(vec![Group::new(vec![5], 0)])]),
+        Node::tabs(vec![CANVAS], 0),
+    );
+    let strip = Floating::single(41, vec![STRIP_PANEL], 0, Rect::from_min_size(Pos2::new(320.0, 46.0), STRIP));
+    let mut bed = bed_of(Layout::new(Some(root), vec![strip]), live(), MotionMode::Reduced, false, Specs { lone: false }, true);
+    // Just past the drag threshold from the tab, where the strip lies once the unit is lifted and the canvas has
+    // moved to the window's start edge, and inside the band that opens a dock on the empty start side.
+    let grab = bed.tab(5).center();
+    let at = grab + Vec2::new(26.0, 8.0);
+    bed.fixture.frame(vec![moved(grab)]);
+    bed.fixture.frame(vec![press(grab)]);
+    for step in 1..=3 {
+        bed.fixture.frame(vec![moved(grab + (at - grab) * (step as f32 / 3.0))]);
+    }
+    for _ in 0..4 {
+        bed.fixture.frame(Vec::new());
+    }
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        bed.fixture.frame(Vec::new());
+        seen.push(bed.body(CANVAS).map(|(rect, _)| rect.left()));
+    }
+    assert!(seen.windows(2).all(|pair| pair[0] == pair[1]), "held still, the area shows one layout: canvas left edges {seen:?}");
+    bed.escape();
 }
 
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it
