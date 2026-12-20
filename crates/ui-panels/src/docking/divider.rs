@@ -4,10 +4,10 @@
 //! the mirroring for right-to-left. A component that draws its own dividers (a column bar, a margin handle) calls
 //! [`declare`] in its parts, `pointer` and [`keys`] in its update, and [`describe`] in its access, and declares `KeyUse::SPLITTER` for the arrow keys.
 
-use crate::contract::{Access, Component, Cx, Focus as _, Name, Numeric, PartBuilder, PartsCx, Pointer as _, Role};
+use crate::contract::{Access, Component, Cx, Focus as _, Name, Numeric, PartBuilder, PartsCx, Pointer as _, Role, SubNode};
 use craft_behavior::dock::DockEdge;
 use craft_behavior::nav::{StepResult, ValueAxes, ValueSteps, step_value};
-use craft_behavior::{Axis, CursorIcon, Flow, HitLevel, HitPriority, NavMove, PartKey, PressPhase, Sense};
+use craft_behavior::{Axis, CursorIcon, Flow, HitLevel, HitPriority, NavMove, PartKey, PointerButton, PressPhase, Sense};
 use egui::{Pos2, Rect};
 
 /// A divider as its container lays it out, in reading order.
@@ -110,6 +110,17 @@ pub fn pointer<C: Component>(cx: &Cx<'_, C>, key: PartKey, index: u64, divider: 
     drag(cx.part(key.at(index)).press.phase, cx.rect, cx.flow.is_rtl(), divider)
 }
 
+/// Where along `divider`'s axis, in reading order, the primary press on the divider `key.at(index)` was let go this
+/// pass: the release's own position, which a pointer that moved and let go in one pass has not reported as a drag.
+pub(crate) fn released_at<C: Component>(cx: &Cx<'_, C>, key: PartKey, index: u64, divider: &Divider) -> Option<f32> {
+    match cx.part(key.at(index)).press.phase {
+        PressPhase::Release { start, pos, .. } if start.button != PointerButton::Secondary => {
+            Some(if divider.axis == Axis::X { logical_x(cx.rect, cx.flow.is_rtl(), pos.x) } else { pos.y })
+        }
+        _ => None,
+    }
+}
+
 /// What the press phase of a divider's part says the pointer did to `divider`, for a container `rect` that is
 /// mirrored for right-to-left. A body reads the phase from `BodyCx::part_press`.
 pub fn drag(phase: PressPhase, rect: Rect, rtl: bool, divider: &Divider) -> Option<Drag> {
@@ -146,8 +157,9 @@ pub fn keys<C: Component>(cx: &mut Cx<'_, C>, key: PartKey, dividers: &[(u64, Di
 }
 
 /// The accessibility node of the divider `key.at(index)`: a splitter named `name` whose value is its coordinate.
-pub fn describe(access: &mut Access, key: PartKey, index: u64, divider: &Divider, name: &str, step: f32) {
+pub fn describe<'n>(access: &'n mut Access, key: PartKey, index: u64, divider: &Divider, name: &str, step: f32) -> &'n mut SubNode {
     let node = access.node(key.at(index), Role::SPLITTER);
     node.name = Name::Text(name.to_owned());
     node.numeric = Some(Numeric::new(f64::from(divider.at), f64::from(divider.lo)..=f64::from(divider.hi)).step(f64::from(step)));
+    node
 }
