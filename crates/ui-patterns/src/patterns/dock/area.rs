@@ -1664,7 +1664,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
         if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
             eprintln!(
                 "live drag: kept {:?}, area {:?}",
-                last.as_ref().and_then(|last| last.kept.as_ref()).map(|(_, room)| *room),
+                last.as_ref().and_then(|last| last.kept.as_ref()).map(|kept| kept.room),
                 body.rect
             );
         }
