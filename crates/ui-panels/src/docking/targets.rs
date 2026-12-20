@@ -664,17 +664,21 @@ impl<P: Clone + Send + 'static> DockTargets<P> {
         Self::with_pass(ctx, |pass| pass.before.iter().find(|(id, _)| *id == dock).and_then(|(_, targets)| targets.zone_at(at))).flatten()
     }
 
-    /// The rect the spot `spot` of the dock `dock` takes the pointer in, by the previous pass's registrations: the
-    /// union of its zones where it has several. `None` where `dock` registered no such spot.
-    pub fn zone_of(ctx: &Context, dock: Id, spot: &DockSpot<P>) -> Option<Rect>
+    /// The rects the spot `spot` of the dock `dock` takes the pointer in, by the previous pass's registrations: one
+    /// per zone, as a spot may have several apart (a column's edge band and its bar). Empty where `dock` registered no
+    /// such spot.
+    pub fn zones_of(ctx: &Context, dock: Id, spot: &DockSpot<P>) -> Vec<Rect>
     where
         P: PartialEq,
     {
         Self::with_pass(ctx, |pass| {
-            let (_, targets) = pass.before.iter().find(|(id, _)| *id == dock)?;
-            targets.targets.iter().filter(|target| target.spot == *spot).map(|target| target.rect).reduce(Rect::union)
+            pass.before
+                .iter()
+                .find(|(id, _)| *id == dock)
+                .map(|(_, targets)| targets.targets.iter().filter(|target| target.spot == *spot).map(|target| target.rect).collect())
+                .unwrap_or_default()
         })
-        .flatten()
+        .unwrap_or_default()
     }
 
     /// The active panel of the group registered on the top layer at `at`, from the registry `resolve` reads; layer-aware,
