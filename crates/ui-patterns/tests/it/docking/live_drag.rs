@@ -650,6 +650,49 @@ fn a_shaking_pointer_toward_a_spot_the_unit_may_not_take_keeps_one_layout() {
     assert!(kept.iter().all(|kept| *kept), "ten points into the group and back, the drop stays shown: {kept:?}");
 }
 
+/// As an app lays out a tool list that shares no column on the start side and comments on the end side: a pointer that
+/// shakes across the start edge of the comments' dock, between the spots there, keeps one layout.
+#[trial]
+fn a_pointer_shaking_between_two_spots_keeps_one_layout() {
+    let root = Node::split(
+        Axis::X,
+        SplitSize::Ratio(0.25),
+        Node::dock(DockEdge::Start, vec![Column::new(vec![Group::new(vec![5], 0)])]),
+        Node::split(
+            Axis::X,
+            SplitSize::Ratio(0.65),
+            Node::tabs(vec![CANVAS], 0),
+            Node::dock(DockEdge::End, vec![Column::new(vec![Group::new(vec![6], 0)])]),
+        ),
+    );
+    let mut bed = bed_of(Layout::new(Some(root), Vec::new()), live(), MotionMode::Reduced, false, Specs { lone: true }, false);
+    let grab = bed.tab(5).center();
+    let canvas = on_canvas(&bed);
+    bed.drag(grab, canvas);
+    bed.rest();
+    let (comments, _) = bed.body(6).expect("the comments show");
+    let mut flips = Vec::new();
+    let mut from = canvas;
+    for dx in (-40..=40).step_by(4) {
+        let a = Pos2::new(comments.left() + dx as f32, comments.center().y);
+        let b = a + Vec2::new(22.0, 0.0);
+        bed.move_to(from, a);
+        let shown: Vec<Option<Layout<usize>>> = (0..8)
+            .map(|i| {
+                bed.fixture.frame(vec![moved(if i % 2 == 0 { b } else { a })]);
+                bed.previewed()
+            })
+            .collect();
+        // Past the first two frames, which may leave one spot for the other once, the layout holds.
+        if shown[2..].windows(2).any(|pair| pair[0] != pair[1]) {
+            flips.push(dx);
+        }
+        from = a;
+    }
+    bed.escape();
+    assert!(flips.is_empty(), "shaking 22 points across the comments' start edge, the layout swapped at offsets {flips:?}");
+}
+
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it
 /// changes nothing.
 #[trial]

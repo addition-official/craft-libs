@@ -1983,7 +1983,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                         .and_then(|_| live::spot_shown(&real, spot, unit, self.permissions).map(|shown| (*dock, spot.clone(), shown))),
                     _ => None,
                 });
-                let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.25)).contains(running.at);
+                let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.5 - 1.0).max(0.0)).contains(running.at);
                 match (held, found) {
                     (Some(held), Some((dock, spot, zone, shown))) if (dock == held.0 && spot == held.1) || clearly_in(zone) => {
                         Some((dock, spot, shown))
