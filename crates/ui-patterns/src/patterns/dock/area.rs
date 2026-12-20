@@ -1695,8 +1695,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                         .and_then(|_| live::spot_shown(&real, spot, unit, self.permissions).map(|shown| (*dock, spot.clone(), shown))),
                     _ => None,
                 });
-<<<<<<< HEAD
-                let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.25)).contains(running.at);
+                                let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.5 - 1.0).max(0.0)).contains(running.at);
                 if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
                     let raw = DockTargets::<P>::dock_at(ctx, &window_docks, running.at).or(Some(self.dock)).and_then(|dock| DockTargets::<P>::resolve_zone(ctx, dock, running.at));
                     let last_zone = last.as_ref().and_then(|last| match &*last.shown {
@@ -1706,9 +1705,6 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                     let last_kind = last.as_ref().map(|last| match &*last.shown { LiveShown::Lifted { .. } => "lifted", LiveShown::Docked { .. } => "docked", _ => "home" });
                     eprintln!("HOLD frame {} pass {} at {:?} last {last_kind:?} {last_zone:?} held {} raw {:?} found {}", ctx.cumulative_frame_nr(), ctx.cumulative_pass_nr(), running.at, held.is_some(), raw.map(|(spot, _, zone)| (format!("{spot:?}"), zone)), found.is_some());
                 }
-=======
-                let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.5 - 1.0).max(0.0)).contains(running.at);
->>>>>>> 8c05f5104 (ui-patterns: a live drag leaves the spot held only for one the pointer is well inside)
                 match (held, found) {
                     (Some(held), Some((dock, spot, zone, shown))) if (dock == held.0 && spot == held.1) || clearly_in(zone) => {
                         Some((dock, spot, shown))
