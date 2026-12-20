@@ -344,6 +344,13 @@ pub fn layer_above_background_at(ctx: &Context, point: Pos2) -> Option<LayerKey>
     ctx.layer_id_at(point).filter(|layer| layer.order != Order::Background)
 }
 
+/// The shown, interactable layers above the window's background with their screen rects, bottom first: the layers
+/// [`layer_above_background_at`] finds the top one of, as they lie now. A caller that keeps them can ask later what lay
+/// over a point then, when the layers have moved since.
+pub fn layers_above_background(ctx: &Context) -> Vec<(LayerKey, Rect)> {
+    interactive_layers(ctx, None).into_iter().filter(|(layer, _)| layer.order != Order::Background).collect()
+}
+
 /// How an overlay layer ranks among egui's orders, bottom to top: the one place the runtime chooses an `Order`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tier {
