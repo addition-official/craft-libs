@@ -1702,7 +1702,7 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                 if std::env::var_os("CRAFT_LIVE_DRAG_DEBUG").is_some() {
                     let raw = DockTargets::<P>::dock_at(ctx, &window_docks, running.at).or(Some(self.dock)).and_then(|dock| DockTargets::<P>::resolve_zone(ctx, dock, running.at));
                     let last_zone = last.as_ref().and_then(|last| match &*last.shown {
-                        LiveShown::Docked { dock, spot, .. } => Some((format!("{spot:?}"), DockTargets::<P>::zone_of(ctx, *dock, spot))),
+                        LiveShown::Docked { dock, spot, .. } => Some((format!("{spot:?}"), DockTargets::<P>::zones_of(ctx, *dock, spot))),
                         _ => None,
                     });
                     let last_kind = last.as_ref().map(|last| match &*last.shown { LiveShown::Lifted { .. } => "lifted", LiveShown::Docked { .. } => "docked", _ => "home" });
