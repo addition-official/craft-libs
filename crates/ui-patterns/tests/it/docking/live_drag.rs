@@ -579,40 +579,75 @@ fn a_host_layer_that_follows_the_preview_does_not_make_it_flicker() {
     bed.escape();
 }
 
-/// A pointer that shakes on the edge of the spot whose drop shows keeps that layout: the preview leaves the spot only
-/// once the pointer is clearly past it, not at every frame the pointer crosses its edge.
-#[trial]
-fn a_shaking_pointer_on_a_spots_edge_keeps_one_layout() {
-    let mut bed = bed(docked(), live());
-    let (lower, _) = bed.body(6).expect("the lower group shows");
+/// Drags tab 5 over the canvas, then to `spot` as the lifted layout places it, then moves out of the spot along `step` until the preview leaves it and back until it shows
+/// again (the spot's edge, with any hold), then shakes the pointer between there and `out` steps further out. Returns
+/// whether each shaken frame still showed the spot's drop.
+fn shaken(bed: &mut Bed, spot: impl Fn(&Bed) -> Pos2, step: Vec2, out: f32) -> Vec<bool> {
     let grab = bed.tab(5).center();
-    // The bottom side of the lower group, then out of it toward the canvas, two points at a time.
-    let spot = Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1);
-    bed.drag(grab, spot);
+    let canvas = on_canvas(bed);
+    bed.drag(grab, canvas);
+    bed.rest();
+    let spot = spot(bed);
+    bed.move_to(canvas, spot);
     bed.rest();
     let shown = bed.previewed().expect("over the spot the area shows the drop");
-    let step = Vec2::new(0.0, -2.0);
     let mut at = spot;
-    while bed.previewed().as_ref() == Some(&shown) && at.y > lower.top() {
+    for _ in 0..200 {
+        if bed.previewed().as_ref() != Some(&shown) {
+            break;
+        }
         at += step;
         bed.fixture.frame(vec![moved(at)]);
     }
     assert!(bed.previewed().as_ref() != Some(&shown), "the preview leaves the spot once the pointer is out of it");
-    // Back in until the spot shows its drop again: its edge.
-    while bed.previewed().as_ref() != Some(&shown) && at.y < spot.y {
+    for _ in 0..200 {
+        if bed.previewed().as_ref() == Some(&shown) {
+            break;
+        }
         at -= step;
         bed.fixture.frame(vec![moved(at)]);
     }
     assert_eq!(bed.previewed().as_ref(), Some(&shown), "the spot shows its drop again");
     let edge = at;
-    let mut kept = Vec::new();
-    for wobble in 0..10 {
-        let at = if wobble % 2 == 0 { edge + step * 2.0 } else { edge };
-        bed.fixture.frame(vec![moved(at)]);
-        kept.push(bed.previewed().as_ref() == Some(&shown));
-    }
-    assert!(kept.iter().all(|kept| *kept), "four points either side of the edge, the drop stays shown: {kept:?}");
+    let kept = (0..10)
+        .map(|wobble| {
+            bed.fixture.frame(vec![moved(if wobble % 2 == 0 { edge + step * out } else { edge })]);
+            bed.previewed().as_ref() == Some(&shown)
+        })
+        .collect();
     bed.escape();
+    kept
+}
+
+/// A pointer that shakes on the edge of the spot whose drop shows keeps that layout: the preview leaves the spot only
+/// once the pointer is clearly past it, not at every frame the pointer crosses its edge.
+#[trial]
+fn a_shaking_pointer_on_a_spots_edge_keeps_one_layout() {
+    let mut bed = bed(docked(), live());
+    // The bottom side of the lower group, then up and out of it toward its middle.
+    let bottom = |bed: &Bed| {
+        let (lower, _) = bed.body(6).expect("the lower group shows");
+        Pos2::new(lower.center().x, lower.bottom() - lower.height() * 0.1)
+    };
+    let kept = shaken(&mut bed, bottom, Vec2::new(0.0, -2.0), 2.0);
+    assert!(kept.iter().all(|kept| *kept), "four points past the edge and back, the drop stays shown: {kept:?}");
+}
+
+/// The same where the pointer shakes into a group the panel may not join (it shares no column): the group's middle
+/// shows nothing for it, so it does not take the pointer from the spot shown either.
+#[trial]
+fn a_shaking_pointer_toward_a_spot_the_unit_may_not_take_keeps_one_layout() {
+    // `[5]` in a column of its own beside the column of `[6, 7]`, as a host's tool list beside its comments.
+    let columns = vec![Column::new(vec![Group::new(vec![5], 0)]), Column::new(vec![Group::new(vec![6, 7], 0)])];
+    let root = Node::split(Axis::X, SplitSize::Ratio(0.5), Node::tabs(vec![CANVAS], 0), Node::dock(DockEdge::End, columns));
+    let mut bed = bed_of(Layout::new(Some(root), Vec::new()), live(), MotionMode::Reduced, false, Specs { lone: true }, false);
+    // The start edge of the other column, where the panel docks beside it, then into that column.
+    let edge = |bed: &Bed| {
+        let (other, _) = bed.body(6).expect("the other group shows");
+        Pos2::new(other.left() + 2.0, other.center().y)
+    };
+    let kept = shaken(&mut bed, edge, Vec2::new(2.0, 0.0), 5.0);
+    assert!(kept.iter().all(|kept| *kept), "ten points into the group and back, the drop stays shown: {kept:?}");
 }
 
 /// A tab dragged along its own strip shows its new order live and keeps it on release; dropped back where it was, it

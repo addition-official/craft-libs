@@ -1970,7 +1970,9 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                     None if top.is_some_and(|top| top != ui.layer_id()) => None,
                     None => Some(self.dock),
                 }
-                .and_then(|dock| DockTargets::<P>::resolve_zone(ctx, dock, running.at).map(|(spot, _, zone)| (dock, spot, zone)));
+                .and_then(|dock| DockTargets::<P>::resolve_zone(ctx, dock, running.at).map(|(spot, _, zone)| (dock, spot, zone)))
+                // A spot the unit may not drop on shows nothing: the pointer over it is as over no spot.
+                .and_then(|(dock, spot, zone)| live::spot_shown(&real, &spot, unit, self.permissions).map(|shown| (dock, spot, zone, shown)));
                 // The spot shown holds while the pointer stays near it, so a hand that shakes on its edge does not swap
                 // layouts every frame; the pointer takes another spot once clearly inside it.
                 let hold = sizes.spot_hold;
@@ -1978,17 +1980,17 @@ impl<P: Clone + Eq + Hash + Debug + Send + Sync + 'static> Drops<'_, P> {
                 let held = last.as_ref().filter(|_| body.rect.contains(running.at)).and_then(|last| match &*last.shown {
                     LiveShown::Docked { dock, spot, .. } => DockTargets::<P>::zone_of(ctx, *dock, spot)
                         .filter(|zone| zone.expand(hold).contains(running.at))
-                        .map(|_| (*dock, spot.clone())),
+                        .and_then(|_| live::spot_shown(&real, spot, unit, self.permissions).map(|shown| (*dock, spot.clone(), shown))),
                     _ => None,
                 });
                 let clearly_in = |zone: Rect| zone.shrink(hold.min(zone.width().min(zone.height()) * 0.25)).contains(running.at);
-                let (dock, spot) = match (held, found) {
-                    (Some(held), Some((dock, spot, zone))) if (dock == held.0 && spot == held.1) || clearly_in(zone) => (dock, spot),
-                    (Some(held), _) => held,
-                    (None, found) => found.map(|(dock, spot, _)| (dock, spot))?,
-                };
-                let shown = live::spot_shown(&real, &spot, unit, self.permissions)?;
-                Some((dock, spot, shown))
+                match (held, found) {
+                    (Some(held), Some((dock, spot, zone, shown))) if (dock == held.0 && spot == held.1) || clearly_in(zone) => {
+                        Some((dock, spot, shown))
+                    }
+                    (Some(held), _) => Some(held),
+                    (None, found) => found.map(|(dock, spot, _, shown)| (dock, spot, shown)),
+                }
             })
             .flatten();
         let shown = match (last.as_ref().filter(|_| released), spot) {
