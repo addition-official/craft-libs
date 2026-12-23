@@ -58,6 +58,8 @@ winit = { version = "0.30", default-features = false, optional = true }
 craft-window = { workspace = true, features = ["appkit"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "dragonfly", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
+# `embed::attach_frame_shadow` takes the winit window.
+winit = { version = "0.30", default-features = false, optional = true }
 
 [dev-dependencies]
 craft-ui-shell = { path = ".", features = ["suite", "app"] }
