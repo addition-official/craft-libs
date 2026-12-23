@@ -346,7 +346,7 @@ egui_kittest = { git = "https://github.com/addition-official/egui.git", rev = "c
 eframe = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
 # egui-winit at the egui rev above calls `with_tool_window`, which this winit rev adds. Move the two
 # pins together; craft::egui_fork::{WINIT_GIT, WINIT_REV} must equal this entry.
-winit ={ git = "https://github.com/addition-official/winit.git", rev = "f7e61676a352b7c31fb7753732abdd4a35a7b2cc" }
+winit ={ git = "https://github.com/addition-official/winit.git", rev = "dacdf92257e831285277b29fd53477621ba2fb1b" }
 
 # symphonia's FLAC decoder restores LPC samples as `residual + (prediction as i32)`. In a valid
 # 32-bit stream the prediction can leave the i32 range while the sum does not, so a debug build
