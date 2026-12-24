@@ -3,13 +3,13 @@
 /// The egui fork the library is built and tested with. Apps patch egui to exactly this.
 pub const GIT: &str = "https://github.com/addition-official/egui.git";
 /// The commit of [`GIT`].
-pub const REV: &str = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b";
+pub const REV: &str = "e9a20f6e5d76dc84540be90c403a5e14b7856499";
 
 /// The winit fork that egui-winit at [`REV`] is built with. Apps patch winit to exactly this.
 pub const WINIT_GIT: &str = "https://github.com/addition-official/winit.git";
 /// The commit of [`WINIT_GIT`]. egui-winit at [`REV`] calls `with_tool_window`, which this commit
 /// adds, so an app that moves the egui pin moves this pin with it.
-pub const WINIT_REV: &str = "dacdf92257e831285277b29fd53477621ba2fb1b";
+pub const WINIT_REV: &str = "44ceac930a85969f6737b08b362e885b171243ad";
 
 /// The egui-family packages an app takes from the fork. The workspace's `[patch.crates-io]` names
 /// [`GIT`] for the ones its own crate graph uses.

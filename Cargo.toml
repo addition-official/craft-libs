@@ -334,19 +334,19 @@ vello_common = { path = "vendor/vello_common" }
 vello_cpu = { path = "vendor/vello_cpu" }
 skrifa = { path = "vendor/skrifa" }
 kurbo = { path = "vendor/kurbo" }
-ecolor = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-emath = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-epaint = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-epaint_default_fonts = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-egui = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-egui-winit = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-egui-wgpu = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-egui_glow = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-egui_kittest = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
-eframe = { git = "https://github.com/addition-official/egui.git", rev = "cf4c71e1665bee2fa1963185bdf5bd359feaf40b" }
+ecolor = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+emath = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+epaint = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+epaint_default_fonts = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+egui = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+egui-winit = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+egui-wgpu = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+egui_glow = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+egui_kittest = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
+eframe = { git = "https://github.com/addition-official/egui.git", rev = "e9a20f6e5d76dc84540be90c403a5e14b7856499" }
 # egui-winit at the egui rev above calls `with_tool_window`, which this winit rev adds. Move the two
 # pins together; craft::egui_fork::{WINIT_GIT, WINIT_REV} must equal this entry.
-winit ={ git = "https://github.com/addition-official/winit.git", rev = "dacdf92257e831285277b29fd53477621ba2fb1b" }
+winit ={ git = "https://github.com/addition-official/winit.git", rev = "44ceac930a85969f6737b08b362e885b171243ad" }
 
 # symphonia's FLAC decoder restores LPC samples as `residual + (prediction as i32)`. In a valid
 # 32-bit stream the prediction can leave the i32 range while the sum does not, so a debug build
